@@ -1,3 +1,4 @@
+
 # Godot generated files
 .godot/
 
@@ -8,3 +9,6 @@
 # Operating system files
 .DS_Store
 Thumbs.db
+
+# Local editor settings
+.vscode/
