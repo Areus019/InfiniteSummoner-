@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="CharacterDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://data/characters/character_definition.gd" id="1_definition"]
+[ext_resource type="Resource" path="res://data/characters/foundation_progression.tres" id="2_progression"]
+
+[resource]
+script = ExtResource("1_definition")
+character_id = &"foundation_example"
+character_name = "Foundation Example"
+rarity = 3
+starting_level = 1
+base_max_health = 100
+base_attack = 20
+base_defense = 10
+base_speed = 8
+progression = ExtResource("2_progression")
