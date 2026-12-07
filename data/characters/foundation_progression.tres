@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="CharacterProgressionData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://data/characters/character_progression_data.gd" id="1_progression"]
+
+[resource]
+script = ExtResource("1_progression")
+max_level = 50
+base_experience_to_level = 100
+experience_growth = 1.5
+max_health_growth = 20
+attack_growth = 3
+defense_growth = 2
+speed_growth = 1
+skill_proficiency_per_use = 5
+max_skill_proficiency = 100
