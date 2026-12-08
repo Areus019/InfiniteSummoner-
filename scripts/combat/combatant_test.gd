@@ -3,6 +3,9 @@ extends Node2D
 const CombatantScene: PackedScene = preload("res://scenes/combat/combatant.tscn")
 const CombatAIResource = preload("res://scripts/combat/combat_ai.gd")
 const CombatEncounterResource = preload("res://scripts/combat/combat_encounter.gd")
+const TacticalCommandControllerResource = preload(
+	"res://scripts/combat/tactical_command_controller.gd"
+)
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
@@ -141,6 +144,7 @@ func _run_tests() -> void:
 	await _run_target_lifecycle_tests()
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
+	await _run_tactical_command_controller_tests()
 	await _run_health_feedback_tests()
 	_finish()
 
@@ -1782,6 +1786,370 @@ func _run_combat_encounter_tests() -> void:
 	)
 
 
+func _run_tactical_command_controller_tests() -> void:
+	var ally_one: Combatant = _create_target_test_combatant(
+		&"tactical_command_ally_one",
+		Combatant.Faction.ALLY,
+		Vector2(34000.0, 9000.0)
+	)
+	var ally_two: Combatant = _create_target_test_combatant(
+		&"tactical_command_ally_two",
+		Combatant.Faction.ALLY,
+		Vector2(34000.0, 9500.0)
+	)
+	var enemy_one: Combatant = _create_target_test_combatant(
+		&"tactical_command_enemy_one",
+		Combatant.Faction.ENEMY,
+		Vector2(34400.0, 9000.0)
+	)
+	var enemy_two: Combatant = _create_target_test_combatant(
+		&"tactical_command_enemy_two",
+		Combatant.Faction.ENEMY,
+		Vector2(34040.0, 9100.0)
+	)
+	var unregistered_ally: Combatant = _create_target_test_combatant(
+		&"tactical_command_unregistered_ally",
+		Combatant.Faction.ALLY,
+		Vector2(34200.0, 9500.0)
+	)
+	var unregistered_enemy: Combatant = _create_target_test_combatant(
+		&"tactical_command_unregistered_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(34300.0, 9300.0)
+	)
+	var command_controller: TacticalCommandController = (
+		TacticalCommandControllerResource.new() as TacticalCommandController
+	)
+	if (
+		ally_one == null
+		or ally_two == null
+		or enemy_one == null
+		or enemy_two == null
+		or unregistered_ally == null
+		or unregistered_enemy == null
+		or command_controller == null
+	):
+		_check("Tactical command test setup instantiates", false)
+		if is_instance_valid(command_controller):
+			command_controller.queue_free()
+		await _cleanup_encounter_test(
+			null,
+			[
+				ally_one,
+				ally_two,
+				enemy_one,
+				enemy_two,
+				unregistered_ally,
+				unregistered_enemy
+			]
+		)
+		return
+
+	add_child(command_controller)
+	var accepted_events: Array = []
+	var rejected_events: Array = []
+	command_controller.command_accepted.connect(
+		_on_tactical_command_accepted.bind(accepted_events)
+	)
+	command_controller.command_rejected.connect(
+		_on_tactical_command_rejected.bind(rejected_events)
+	)
+	_check("TacticalCommandController instantiates", is_instance_valid(command_controller))
+
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	add_child(encounter)
+	var ally_one_ai: CombatAI = encounter.register_combatant(ally_one)
+	var ally_two_ai: CombatAI = encounter.register_combatant(ally_two)
+	var enemy_one_ai: CombatAI = encounter.register_combatant(enemy_one)
+	var enemy_two_ai: CombatAI = encounter.register_combatant(enemy_two)
+	if (
+		not is_instance_valid(ally_one_ai)
+		or not is_instance_valid(ally_two_ai)
+		or not is_instance_valid(enemy_one_ai)
+		or not is_instance_valid(enemy_two_ai)
+	):
+		_check("Tactical command participants register", false)
+		command_controller.queue_free()
+		await _cleanup_encounter_test(
+			encounter,
+			[
+				ally_one,
+				ally_two,
+				enemy_one,
+				enemy_two,
+				unregistered_ally,
+				unregistered_enemy
+			]
+		)
+		return
+
+	_check_focus_command_attempt(
+		"Focus command rejects an unassigned encounter",
+		command_controller,
+		ally_one,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check("Valid encounter reference can be assigned", command_controller.set_encounter(encounter))
+	_check_focus_command_attempt(
+		"Focus command rejects an encounter that has not started",
+		command_controller,
+		ally_one,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_clear_focus_command_attempt(
+		"Clear-focus rejects an encounter that has not started",
+		command_controller,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+
+	var encounter_started: bool = encounter.start_encounter()
+	_check("Tactical command test encounter starts", encounter_started)
+	_check(
+		"Normal AI selection prefers the nearer enemy before focus",
+		ally_one_ai.select_target() == enemy_two
+	)
+	_check_focus_command_attempt(
+		"Focus command succeeds for registered opposing Combatants",
+		command_controller,
+		ally_one,
+		enemy_one,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Successful focus reaches only the commanding Combatant's AI",
+		ally_one_ai.select_target() == enemy_one
+			and ally_two_ai.select_target() == enemy_two
+	)
+	_check(
+		"Accepted signal identifies the focus command and target",
+		accepted_events.size() == 1
+			and accepted_events[0][0] == ally_one
+			and accepted_events[0][1] == TacticalCommandController.COMMAND_FOCUS_TARGET
+			and accepted_events[0][2] == enemy_one
+	)
+
+	_check_focus_command_attempt(
+		"Focus command rejects an unregistered ally",
+		command_controller,
+		unregistered_ally,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_focus_command_attempt(
+		"Focus command rejects an unregistered target",
+		command_controller,
+		ally_one,
+		unregistered_enemy,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_focus_command_attempt(
+		"Focus command rejects a same-faction target",
+		command_controller,
+		ally_one,
+		ally_two,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_focus_command_attempt(
+		"Focus command rejects its commanding Combatant as target",
+		command_controller,
+		ally_one,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_focus_command_attempt(
+		"Focus command rejects a non-allied commanding Combatant",
+		command_controller,
+		enemy_one,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+
+	ally_two.receive_damage(ally_two.current_health)
+	_check_focus_command_attempt(
+		"Focus command rejects a defeated ally",
+		command_controller,
+		ally_two,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	enemy_two.receive_damage(enemy_two.current_health)
+	_check_focus_command_attempt(
+		"Focus command rejects a defeated target",
+		command_controller,
+		ally_one,
+		enemy_two,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Rejected commands preserve the existing valid focus",
+		ally_one_ai.select_target() == enemy_one
+	)
+
+	_check_focus_command_attempt(
+		"Focus command safely rejects a null ally",
+		command_controller,
+		null,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_focus_command_attempt(
+		"Focus command safely rejects a null target",
+		command_controller,
+		ally_one,
+		null,
+		false,
+		accepted_events,
+		rejected_events
+	)
+
+	var freed_ally: Combatant = _create_target_test_combatant(
+		&"tactical_command_freed_ally",
+		Combatant.Faction.ALLY,
+		Vector2(34500.0, 9500.0)
+	)
+	var freed_enemy: Combatant = _create_target_test_combatant(
+		&"tactical_command_freed_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(34500.0, 9300.0)
+	)
+	if freed_ally != null and freed_enemy != null:
+		freed_ally.free()
+		freed_enemy.free()
+		_check_focus_command_attempt(
+			"Focus command safely rejects freed references",
+			command_controller,
+			freed_ally,
+			enemy_one,
+			false,
+			accepted_events,
+			rejected_events
+		)
+		_check_focus_command_attempt(
+			"Focus command safely rejects a freed target",
+			command_controller,
+			ally_one,
+			freed_enemy,
+			false,
+			accepted_events,
+			rejected_events
+		)
+	else:
+		_check("Freed-reference command test participants instantiate", false)
+		if is_instance_valid(freed_ally):
+			freed_ally.queue_free()
+		if is_instance_valid(freed_enemy):
+			freed_enemy.queue_free()
+
+	_check_clear_focus_command_attempt(
+		"Clear-focus succeeds for a registered living ally",
+		command_controller,
+		ally_one,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Clear-focus accepted signal identifies the command with no target",
+		accepted_events.size() == 2
+			and accepted_events[1][0] == ally_one
+			and accepted_events[1][1] == TacticalCommandController.COMMAND_CLEAR_FOCUS
+			and accepted_events[1][2] == null
+	)
+	_check_clear_focus_command_attempt(
+		"Clearing an empty focus succeeds idempotently",
+		command_controller,
+		ally_one,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	_check_clear_focus_command_attempt(
+		"Clear-focus rejects an unregistered ally",
+		command_controller,
+		unregistered_ally,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_clear_focus_command_attempt(
+		"Clear-focus rejects a defeated ally",
+		command_controller,
+		ally_two,
+		false,
+		accepted_events,
+		rejected_events
+	)
+
+	_check(
+		"Rejected signal reports command type and reason",
+		not rejected_events.is_empty()
+			and rejected_events[0][1] == TacticalCommandController.COMMAND_FOCUS_TARGET
+			and rejected_events[0][2] != &""
+	)
+	encounter.end_encounter()
+	_check_focus_command_attempt(
+		"Focus command rejects an ended encounter",
+		command_controller,
+		ally_one,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_clear_focus_command_attempt(
+		"Clear-focus rejects an ended encounter",
+		command_controller,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Every command attempt emitted exactly one result signal",
+		accepted_events.size() + rejected_events.size() == 21
+	)
+
+	command_controller.queue_free()
+	await _cleanup_encounter_test(
+		encounter,
+		[
+			ally_one,
+			ally_two,
+			enemy_one,
+			enemy_two,
+			unregistered_ally,
+			unregistered_enemy
+		]
+	)
+
+
 func _run_invalid_encounter_setup_test() -> void:
 	var ally_state: CharacterStateResource = _create_character_state(
 		&"invalid_encounter_ally_state",
@@ -2287,6 +2655,88 @@ func _on_attack_performed(target: Combatant, damage: int) -> void:
 	_attack_signal_count += 1
 	_last_attack_target = target
 	_last_attack_damage = damage
+
+
+func _check_focus_command_attempt(
+	test_name: String,
+	command_controller: TacticalCommandController,
+	ally: Variant,
+	target: Variant,
+	expected_result: bool,
+	accepted_events: Array,
+	rejected_events: Array
+) -> bool:
+	var accepted_before: int = accepted_events.size()
+	var rejected_before: int = rejected_events.size()
+	var result: bool = command_controller.issue_focus_target_command(ally, target)
+	_check_tactical_command_result(
+		test_name,
+		result,
+		expected_result,
+		accepted_before,
+		rejected_before,
+		accepted_events,
+		rejected_events
+	)
+	return result
+
+
+func _check_clear_focus_command_attempt(
+	test_name: String,
+	command_controller: TacticalCommandController,
+	ally: Variant,
+	expected_result: bool,
+	accepted_events: Array,
+	rejected_events: Array
+) -> bool:
+	var accepted_before: int = accepted_events.size()
+	var rejected_before: int = rejected_events.size()
+	var result: bool = command_controller.issue_clear_focus_command(ally)
+	_check_tactical_command_result(
+		test_name,
+		result,
+		expected_result,
+		accepted_before,
+		rejected_before,
+		accepted_events,
+		rejected_events
+	)
+	return result
+
+
+func _check_tactical_command_result(
+	test_name: String,
+	result: bool,
+	expected_result: bool,
+	accepted_before: int,
+	rejected_before: int,
+	accepted_events: Array,
+	rejected_events: Array
+) -> void:
+	_check(
+		test_name,
+		result == expected_result
+			and accepted_events.size() == accepted_before + int(expected_result)
+			and rejected_events.size() == rejected_before + int(not expected_result)
+	)
+
+
+func _on_tactical_command_accepted(
+	combatant: Combatant,
+	command_type: StringName,
+	target: Combatant,
+	command_events: Array
+) -> void:
+	command_events.append([combatant, command_type, target])
+
+
+func _on_tactical_command_rejected(
+	combatant: Combatant,
+	command_type: StringName,
+	reason: StringName,
+	command_events: Array
+) -> void:
+	command_events.append([combatant, command_type, reason])
 
 
 func _on_multi_combatant_attack_performed(
