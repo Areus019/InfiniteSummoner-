@@ -137,6 +137,7 @@ func _run_tests() -> void:
 	_run_attack_tests()
 	await _run_autonomous_attack_tests()
 	await _run_target_lifecycle_tests()
+	await _run_multi_combatant_engagement_tests()
 	_finish()
 
 
@@ -1035,6 +1036,263 @@ func _run_target_lifecycle_tests() -> void:
 	lifecycle_ai.stop_pursuit()
 
 
+func _run_multi_combatant_engagement_tests() -> void:
+	var ally_one: Combatant = _create_target_test_combatant(
+		&"multi_ally_one",
+		Combatant.Faction.ALLY,
+		Vector2(9000.0, 5000.0)
+	)
+	var ally_two: Combatant = _create_target_test_combatant(
+		&"multi_ally_two",
+		Combatant.Faction.ALLY,
+		Vector2(9000.0, 5500.0)
+	)
+	var enemy_one: Combatant = _create_target_test_combatant(
+		&"multi_enemy_one",
+		Combatant.Faction.ENEMY,
+		Vector2(9072.0, 5000.0)
+	)
+	var enemy_two: Combatant = _create_target_test_combatant(
+		&"multi_enemy_two",
+		Combatant.Faction.ENEMY,
+		Vector2(9072.0, 5500.0)
+	)
+	_check(
+		"Multi-combatant test participants instantiate",
+		ally_one != null and ally_two != null and enemy_one != null and enemy_two != null
+	)
+	if ally_one == null or ally_two == null or enemy_one == null or enemy_two == null:
+		for combatant in [ally_one, ally_two, enemy_one, enemy_two]:
+			if is_instance_valid(combatant):
+				combatant.queue_free()
+		await get_tree().process_frame
+		return
+
+	var ally_one_state: CharacterStateResource = _create_character_state(
+		&"multi_ally_one_state",
+		"Multi Ally One"
+	)
+	var ally_two_state: CharacterStateResource = _create_character_state(
+		&"multi_ally_two_state",
+		"Multi Ally Two"
+	)
+	var enemy_one_state: CharacterStateResource = _create_character_state(
+		&"multi_enemy_one_state",
+		"Multi Enemy One"
+	)
+	var enemy_two_state: CharacterStateResource = _create_character_state(
+		&"multi_enemy_two_state",
+		"Multi Enemy Two"
+	)
+	ally_one.set_character_state(ally_one_state)
+	ally_two.set_character_state(ally_two_state)
+	enemy_one.set_character_state(enemy_one_state)
+	enemy_two.set_character_state(enemy_two_state)
+
+	ally_one.movement_speed = 240.0
+	ally_one.attack_range = 40.0
+	ally_one.attack_damage = 1
+	ally_two.movement_speed = 240.0
+	ally_two.attack_range = 40.0
+	ally_two.attack_damage = 1
+
+	var ally_one_ai: CombatAI = CombatAIResource.new()
+	var ally_two_ai: CombatAI = CombatAIResource.new()
+	add_child(ally_one_ai)
+	add_child(ally_two_ai)
+	ally_one_ai.attack_cooldown_seconds = 0.25
+	ally_two_ai.attack_cooldown_seconds = 0.8
+	ally_one_ai.set_controller(ally_one)
+	ally_two_ai.set_controller(ally_two)
+	var combatant_roster: Array = [ally_one, ally_two, enemy_one, enemy_two]
+	ally_one_ai.set_combatants(combatant_roster)
+	ally_two_ai.set_combatants(combatant_roster)
+
+	var attack_counts_by_attacker: Dictionary = {
+		ally_one.combatant_id: 0,
+		ally_two.combatant_id: 0,
+	}
+	var last_attack_target_by_attacker: Dictionary = {}
+	ally_one.attack_performed.connect(
+		_on_multi_combatant_attack_performed.bind(
+			ally_one,
+			attack_counts_by_attacker,
+			last_attack_target_by_attacker
+		)
+	)
+	ally_two.attack_performed.connect(
+		_on_multi_combatant_attack_performed.bind(
+			ally_two,
+			attack_counts_by_attacker,
+			last_attack_target_by_attacker
+		)
+	)
+	ally_one.movement_started.connect(_on_movement_started)
+	ally_two.movement_started.connect(_on_movement_started)
+	ally_one.movement_stopped.connect(_on_movement_stopped)
+	ally_two.movement_stopped.connect(_on_movement_stopped)
+
+	_check(
+		"Multi-combatant AIs select independent opposing targets",
+		ally_one_ai.select_target() == enemy_one
+			and ally_two_ai.select_target() == enemy_two
+	)
+
+	var starts_before_engagement: int = _movement_started_count
+	var ally_one_start_position: Vector2 = ally_one.global_position
+	var ally_two_start_position: Vector2 = ally_two.global_position
+	ally_one_ai.start_pursuit()
+	ally_two_ai.start_pursuit()
+	_check(
+		"Both multi-combatant AIs start pursuit",
+		ally_one_ai.is_pursuing
+			and ally_two_ai.is_pursuing
+			and _movement_started_count == starts_before_engagement + 2
+	)
+
+	var ally_one_pursued: bool = false
+	var ally_two_pursued: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		ally_one_pursued = (
+			ally_one.global_position.distance_to(enemy_one.global_position)
+			< ally_one_start_position.distance_to(enemy_one.global_position) - 1.0
+		)
+		ally_two_pursued = (
+			ally_two.global_position.distance_to(enemy_two.global_position)
+			< ally_two_start_position.distance_to(enemy_two.global_position) - 1.0
+		)
+		if ally_one_pursued and ally_two_pursued:
+			break
+	_check("Both allies pursue their selected targets", ally_one_pursued and ally_two_pursued)
+
+	var both_allies_attacked: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if (
+			int(attack_counts_by_attacker[ally_one.combatant_id]) > 0
+			and int(attack_counts_by_attacker[ally_two.combatant_id]) > 0
+		):
+			both_allies_attacked = true
+			break
+	_check(
+		"Simultaneous attacks are attributed to the correct allies",
+		both_allies_attacked
+			and last_attack_target_by_attacker[ally_one.combatant_id] == enemy_one.combatant_id
+			and last_attack_target_by_attacker[ally_two.combatant_id] == enemy_two.combatant_id
+	)
+
+	var ally_one_attacks_when_both_first_hit: int = int(
+		attack_counts_by_attacker[ally_one.combatant_id]
+	)
+	var ally_two_attacks_when_both_first_hit: int = int(
+		attack_counts_by_attacker[ally_two.combatant_id]
+	)
+	for _frame in range(35):
+		await get_tree().physics_frame
+	_check(
+		"One AI cooldown does not delay the other AI's attacks",
+		int(attack_counts_by_attacker[ally_one.combatant_id])
+			> ally_one_attacks_when_both_first_hit
+			and int(attack_counts_by_attacker[ally_two.combatant_id])
+				== ally_two_attacks_when_both_first_hit
+	)
+
+	var ally_one_distance_to_backup: float = ally_one.global_position.distance_to(
+		enemy_two.global_position
+	)
+	enemy_one_state.apply_damage(enemy_one_state.current_health)
+	var enemy_one_collision: CollisionShape2D = enemy_one.get_node(
+		"CollisionShape2D"
+	) as CollisionShape2D
+	enemy_one_collision.set_deferred("disabled", true)
+	var ally_one_switched_target: bool = false
+	var ally_two_attacked_after_target_death: bool = false
+	var ally_two_attack_count_at_death: int = int(
+		attack_counts_by_attacker[ally_two.combatant_id]
+	)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		ally_one_switched_target = (
+			ally_one_ai.select_target() == enemy_two
+			and ally_one.global_position.distance_to(enemy_two.global_position)
+				< ally_one_distance_to_backup - 1.0
+		)
+		ally_two_attacked_after_target_death = (
+			int(attack_counts_by_attacker[ally_two.combatant_id])
+			> ally_two_attack_count_at_death
+		)
+		if ally_one_switched_target and ally_two_attacked_after_target_death:
+			break
+	_check(
+		"AI switches to the remaining enemy after its target is defeated",
+		not enemy_one_state.is_alive and ally_one_switched_target
+	)
+	_check(
+		"Other AI continues operating independently after target death",
+		ally_two_ai.is_pursuing
+			and ally_two_ai.select_target() == enemy_two
+			and ally_two_attacked_after_target_death
+			and enemy_two_state.is_alive
+	)
+
+	ally_one_state.apply_damage(ally_one_state.current_health)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if not ally_one_ai.is_pursuing:
+			break
+	_check(
+		"Defeated ally stops its AI without stopping the other AI",
+		not ally_one_state.is_alive
+			and not ally_one_ai.is_pursuing
+			and ally_one.velocity == Vector2.ZERO
+			and ally_two_ai.is_pursuing
+			and ally_two_ai.select_target() == enemy_two
+	)
+
+	var starts_before_final_pursuit: int = _movement_started_count
+	enemy_two.global_position = ally_two.global_position + Vector2(180.0, 0.0)
+	var ally_two_pursued_final_target: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if (
+			_movement_started_count > starts_before_final_pursuit
+			and ally_two.velocity != Vector2.ZERO
+		):
+			ally_two_pursued_final_target = true
+			break
+	_check(
+		"Remaining AI is moving before its final opponent is defeated",
+		ally_two_pursued_final_target
+	)
+
+	var stops_before_no_opponents: int = _movement_stopped_count
+	enemy_two_state.apply_damage(enemy_two_state.current_health)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if _movement_stopped_count > stops_before_no_opponents:
+			break
+	_check(
+		"Both controllers stop moving when no valid opponents remain",
+		not enemy_two_state.is_alive
+			and not ally_one_ai.is_pursuing
+			and ally_two_ai.is_pursuing
+			and ally_one_ai.select_target() == null
+			and ally_two_ai.select_target() == null
+			and ally_one.velocity == Vector2.ZERO
+			and ally_two.velocity == Vector2.ZERO
+			and _movement_stopped_count == stops_before_no_opponents + 1
+	)
+
+	ally_one_ai.stop_pursuit()
+	ally_two_ai.stop_pursuit()
+	ally_one_ai.queue_free()
+	ally_two_ai.queue_free()
+	for combatant in [ally_one, ally_two, enemy_one, enemy_two]:
+		combatant.queue_free()
+	await get_tree().process_frame
+
+
 func _create_target_test_combatant(
 	combatant_id: StringName,
 	faction: Combatant.Faction,
@@ -1081,6 +1339,20 @@ func _on_attack_performed(target: Combatant, damage: int) -> void:
 	_attack_signal_count += 1
 	_last_attack_target = target
 	_last_attack_damage = damage
+
+
+func _on_multi_combatant_attack_performed(
+	target: Combatant,
+	_damage: int,
+	attacker: Combatant,
+	attack_counts_by_attacker: Dictionary,
+	last_attack_target_by_attacker: Dictionary
+) -> void:
+	var attacker_id: StringName = attacker.combatant_id
+	attack_counts_by_attacker[attacker_id] = (
+		int(attack_counts_by_attacker.get(attacker_id, 0)) + 1
+	)
+	last_attack_target_by_attacker[attacker_id] = target.combatant_id
 
 
 func _check(test_name: String, condition: bool) -> void:
