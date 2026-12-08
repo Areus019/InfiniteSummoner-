@@ -6,6 +6,9 @@ const CombatEncounterResource = preload("res://scripts/combat/combat_encounter.g
 const TacticalCommandControllerResource = preload(
 	"res://scripts/combat/tactical_command_controller.gd"
 )
+const TacticalInputControllerResource = preload(
+	"res://scripts/combat/tactical_input_controller.gd"
+)
 const CombatEncounterScene: PackedScene = preload(
 	"res://scenes/combat/combat_encounter_scene.tscn"
 )
@@ -148,6 +151,7 @@ func _run_tests() -> void:
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
 	await _run_tactical_command_controller_tests()
+	await _run_tactical_input_controller_tests()
 	await _run_combat_scene_integration_tests()
 	await _run_health_feedback_tests()
 	_finish()
@@ -2154,6 +2158,277 @@ func _run_tactical_command_controller_tests() -> void:
 	)
 
 
+func _run_tactical_input_controller_tests() -> void:
+	var ally_one: Combatant = _create_target_test_combatant(
+		&"tactical_input_ally_one",
+		Combatant.Faction.ALLY,
+		Vector2(34700.0, 9800.0)
+	)
+	var ally_two: Combatant = _create_target_test_combatant(
+		&"tactical_input_ally_two",
+		Combatant.Faction.ALLY,
+		Vector2(35000.0, 10000.0)
+	)
+	var enemy_one: Combatant = _create_target_test_combatant(
+		&"tactical_input_enemy_one",
+		Combatant.Faction.ENEMY,
+		Vector2(35400.0, 9800.0)
+	)
+	var enemy_two: Combatant = _create_target_test_combatant(
+		&"tactical_input_enemy_two",
+		Combatant.Faction.ENEMY,
+		Vector2(35060.0, 10000.0)
+	)
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	var command_controller: TacticalCommandController = (
+		TacticalCommandControllerResource.new() as TacticalCommandController
+	)
+	var input_controller: TacticalInputController = (
+		TacticalInputControllerResource.new() as TacticalInputController
+	)
+	if (
+		ally_one == null
+		or ally_two == null
+		or enemy_one == null
+		or enemy_two == null
+		or not is_instance_valid(encounter)
+		or not is_instance_valid(command_controller)
+		or not is_instance_valid(input_controller)
+	):
+		_check("Tactical input test setup instantiates", false)
+		if is_instance_valid(command_controller):
+			command_controller.queue_free()
+		if is_instance_valid(input_controller):
+			input_controller.queue_free()
+		if is_instance_valid(encounter):
+			encounter.queue_free()
+		await _cleanup_encounter_test(null, [ally_one, ally_two, enemy_one, enemy_two])
+		return
+
+	add_child(encounter)
+	add_child(command_controller)
+	add_child(input_controller)
+	var ally_one_ai: CombatAI = encounter.register_combatant(ally_one)
+	var ally_two_ai: CombatAI = encounter.register_combatant(ally_two)
+	var enemy_one_ai: CombatAI = encounter.register_combatant(enemy_one)
+	var enemy_two_ai: CombatAI = encounter.register_combatant(enemy_two)
+	if (
+		not is_instance_valid(ally_one_ai)
+		or not is_instance_valid(ally_two_ai)
+		or not is_instance_valid(enemy_one_ai)
+		or not is_instance_valid(enemy_two_ai)
+	):
+		_check("Tactical input participants register", false)
+		input_controller.queue_free()
+		command_controller.queue_free()
+		await _cleanup_encounter_test(
+			encounter,
+			[ally_one, ally_two, enemy_one, enemy_two]
+		)
+		return
+
+	var command_controller_assigned: bool = command_controller.set_encounter(encounter)
+	var input_controller_assigned: bool = (
+		input_controller.set_tactical_command_controller(command_controller)
+	)
+	_check("TacticalInputController instantiates", is_instance_valid(input_controller))
+	_check("Valid tactical command controller can be assigned", input_controller_assigned)
+	_check(
+		"TacticalInputController initially has no selected Combatants",
+		input_controller.get_selected_ally() == null
+			and input_controller.get_selected_enemy() == null
+	)
+
+	var command_rejections: Array = []
+	var ally_selection_events: Array = []
+	var enemy_selection_events: Array = []
+	input_controller.command_rejected.connect(
+		_on_tactical_command_rejected.bind(command_rejections)
+	)
+	input_controller.selected_ally_changed.connect(
+		_on_tactical_ally_selection_changed.bind(ally_selection_events)
+	)
+	input_controller.selected_enemy_changed.connect(
+		_on_tactical_enemy_selection_changed.bind(enemy_selection_events)
+	)
+
+	var allies: Array[Combatant] = [ally_one, ally_two]
+	var enemies: Array[Combatant] = [enemy_one, enemy_two]
+	for combatant in allies + enemies:
+		_check(
+			"Combatant input hitbox registers for " + String(combatant.combatant_id),
+			input_controller.register_combatant_input(combatant)
+		)
+
+	var encounter_started: bool = (
+		command_controller_assigned
+		and input_controller_assigned
+		and encounter.start_encounter()
+	)
+	_check("Tactical input test encounter starts", encounter_started)
+	_check("Selecting a valid ally succeeds", input_controller.select_ally(ally_one))
+	var ally_one_indicator: CombatantSelectionIndicator = ally_one.get_node(
+		"SelectionIndicator"
+	) as CombatantSelectionIndicator
+	var ally_two_indicator: CombatantSelectionIndicator = ally_two.get_node(
+		"SelectionIndicator"
+	) as CombatantSelectionIndicator
+	var enemy_one_indicator: CombatantSelectionIndicator = enemy_one.get_node(
+		"SelectionIndicator"
+	) as CombatantSelectionIndicator
+	var enemy_two_indicator: CombatantSelectionIndicator = enemy_two.get_node(
+		"SelectionIndicator"
+	) as CombatantSelectionIndicator
+	_check(
+		"Selected ally indicator becomes visible",
+		input_controller.get_selected_ally() == ally_one
+			and ally_one_indicator.visible
+	)
+	_check("Selecting a different valid ally succeeds", input_controller.select_ally(ally_two))
+	_check(
+		"Changing ally selection updates both indicators",
+		not ally_one_indicator.visible
+			and ally_two_indicator.visible
+			and input_controller.get_selected_ally() == ally_two
+	)
+	_check(
+		"Selecting a different ally does not issue a focus command",
+		ally_two_ai.select_target() == enemy_two
+	)
+	_check(
+		"Selecting a valid enemy succeeds and focuses the selected ally",
+		input_controller.select_enemy(enemy_one)
+			and input_controller.get_selected_enemy() == enemy_one
+			and enemy_one_indicator.visible
+			and ally_two_ai.select_target() == enemy_one
+	)
+	_check(
+		"Changing selected enemy updates the allied AI focus",
+		input_controller.select_enemy(enemy_two)
+			and not enemy_one_indicator.visible
+			and enemy_two_indicator.visible
+			and ally_two_ai.select_target() == enemy_two
+	)
+	_check(
+		"Clearing selected ally focus preserves both selections",
+		input_controller.clear_selected_ally_focus()
+			and input_controller.get_selected_ally() == ally_two
+			and input_controller.get_selected_enemy() == enemy_two
+			and ally_two_ai.select_target() == enemy_two
+			and ally_two_indicator.visible
+			and enemy_two_indicator.visible
+	)
+	_check(
+		"Wrong-faction ally selection is rejected without changing selection",
+		not input_controller.select_ally(enemy_one)
+			and input_controller.get_selected_ally() == ally_two
+	)
+	_check(
+		"Wrong-faction enemy selection is rejected without changing selection",
+		not input_controller.select_enemy(ally_one)
+			and input_controller.get_selected_enemy() == enemy_two
+	)
+	_check(
+		"Null Combatants are rejected safely",
+		not input_controller.select_ally(null)
+			and not input_controller.select_enemy(null)
+			and input_controller.get_selected_ally() == ally_two
+			and input_controller.get_selected_enemy() == enemy_two
+	)
+
+	var freed_ally: Combatant = _create_target_test_combatant(
+		&"tactical_input_freed_ally",
+		Combatant.Faction.ALLY,
+		Vector2(35600.0, 10000.0)
+	)
+	var freed_enemy: Combatant = _create_target_test_combatant(
+		&"tactical_input_freed_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(35700.0, 10000.0)
+	)
+	if is_instance_valid(freed_ally) and is_instance_valid(freed_enemy):
+		freed_ally.free()
+		freed_enemy.free()
+		_check(
+			"Freed Combatant references are rejected safely",
+			not input_controller.select_ally(freed_ally)
+				and not input_controller.select_enemy(freed_enemy)
+				and input_controller.get_selected_ally() == ally_two
+				and input_controller.get_selected_enemy() == enemy_two
+		)
+	else:
+		_check("Freed-reference selection participants instantiate", false)
+		if is_instance_valid(freed_ally):
+			freed_ally.queue_free()
+		if is_instance_valid(freed_enemy):
+			freed_enemy.queue_free()
+
+	encounter.end_encounter()
+	_check(
+		"Rejected focus command preserves valid selections and reports rejection",
+		not input_controller.select_enemy(enemy_one)
+			and input_controller.get_selected_ally() == ally_two
+			and input_controller.get_selected_enemy() == enemy_one
+			and command_rejections.size() == 1
+			and command_rejections[0][0] == ally_two
+			and command_rejections[0][1] == TacticalCommandController.COMMAND_FOCUS_TARGET
+	)
+
+	enemy_one.receive_damage(enemy_one.current_health)
+	_check(
+		"Defeated selected enemy is deselected and its indicator is hidden",
+		input_controller.get_selected_enemy() == null
+			and not enemy_one_indicator.visible
+			and not input_controller.select_enemy(enemy_one)
+	)
+	enemy_two.receive_damage(enemy_two.current_health)
+	_check(
+		"Defeated enemy cannot be selected",
+		not input_controller.select_enemy(enemy_two)
+			and input_controller.get_selected_enemy() == null
+			and not enemy_two_indicator.visible
+	)
+	ally_two.receive_damage(ally_two.current_health)
+	_check(
+		"Defeated selected ally is deselected and its indicator is hidden",
+		input_controller.get_selected_ally() == null
+			and not ally_two_indicator.visible
+			and not input_controller.select_ally(ally_two)
+	)
+	_check(
+		"Freed selected Combatant is deselected and its indicator is hidden",
+		input_controller.select_ally(ally_one)
+			and ally_one_indicator.visible
+	)
+	ally_one.free()
+	_check(
+		"Tree exit clears selection and frees its visual indicator",
+		input_controller.get_selected_ally() == null
+			and not is_instance_valid(ally_one_indicator)
+	)
+	_check(
+		"Selection signals report changes and deselection",
+		ally_selection_events.size() == 5
+			and ally_selection_events[0] == ally_one
+			and ally_selection_events[1] == ally_two
+			and ally_selection_events[2] == null
+			and ally_selection_events[3] == ally_one
+			and ally_selection_events[4] == null
+			and enemy_selection_events.size() == 4
+			and enemy_selection_events[0] == enemy_one
+			and enemy_selection_events[1] == enemy_two
+			and enemy_selection_events[2] == enemy_one
+			and enemy_selection_events[3] == null
+	)
+
+	input_controller.queue_free()
+	command_controller.queue_free()
+	await _cleanup_encounter_test(
+		encounter,
+		[ally_two, enemy_one, enemy_two]
+	)
+
+
 func _run_combat_scene_integration_tests() -> void:
 	var scene_instance: Node2D = CombatEncounterScene.instantiate() as Node2D
 	_check("Combat encounter scene instantiates", scene_instance != null)
@@ -2167,19 +2442,30 @@ func _run_combat_scene_integration_tests() -> void:
 	var tactical_node: Node = scene_instance.get_node_or_null(
 		"TacticalCommandController"
 	)
+	var tactical_input_node: Node = scene_instance.get_node_or_null(
+		"TacticalInputController"
+	)
 	var tactical_commands: TacticalCommandController = scene_instance.call(
 		"get_tactical_command_controller"
 	) as TacticalCommandController
+	var tactical_inputs: TacticalInputController = scene_instance.call(
+		"get_tactical_input_controller"
+	) as TacticalInputController
 	var allies: Node2D = scene_instance.get_node_or_null("Combatants/Allies") as Node2D
 	var enemies: Node2D = scene_instance.get_node_or_null("Combatants/Enemies") as Node2D
 	if (
 		not is_instance_valid(encounter)
 		or not is_instance_valid(tactical_node)
+		or not is_instance_valid(tactical_input_node)
 		or not is_instance_valid(tactical_commands)
+		or not is_instance_valid(tactical_inputs)
 		or not is_instance_valid(allies)
 		or not is_instance_valid(enemies)
 	):
-		_check("Scene exposes its encounter, command controller, and faction containers", false)
+		_check(
+			"Scene exposes its encounter, tactical controllers, and faction containers",
+			false
+		)
 		scene_instance.queue_free()
 		await get_tree().process_frame
 		return
@@ -2189,6 +2475,14 @@ func _run_combat_scene_integration_tests() -> void:
 		tactical_node == tactical_commands
 	)
 	_check(
+		"Scene controller references its TacticalInputController child",
+		tactical_input_node == tactical_inputs
+	)
+	_check(
+		"TacticalInputController references the existing command controller",
+		tactical_inputs.get_tactical_command_controller() == tactical_commands
+	)
+	_check(
 		"Tactical command controller references the scene encounter",
 		tactical_commands.get_encounter() == encounter
 	)
@@ -2196,6 +2490,7 @@ func _run_combat_scene_integration_tests() -> void:
 		"Scene controller configures commands before starting the encounter",
 		encounter.state == CombatEncounter.EncounterState.ACTIVE
 			and tactical_commands.get_encounter() == encounter
+			and tactical_inputs.get_tactical_command_controller() == tactical_commands
 	)
 	_check(
 		"Scene hierarchy initially contains one ally and one enemy",
@@ -2220,6 +2515,51 @@ func _run_combat_scene_integration_tests() -> void:
 		scene_instance.queue_free()
 		await get_tree().process_frame
 		return
+
+	var ally_hitbox: Area2D = ally.get_node_or_null("TacticalInputHitbox") as Area2D
+	var enemy_hitbox: Area2D = enemy.get_node_or_null("TacticalInputHitbox") as Area2D
+	var ally_movement_shape: CircleShape2D = (
+		ally.get_node("CollisionShape2D").shape as CircleShape2D
+	)
+	var ally_input_shape: CircleShape2D = (
+		ally_hitbox.get_node("CollisionShape2D").shape as CircleShape2D
+		if is_instance_valid(ally_hitbox)
+		else null
+	)
+	_check(
+		"Scene controller registers input hitboxes for spawned Combatants",
+		is_instance_valid(ally_hitbox)
+			and is_instance_valid(enemy_hitbox)
+			and ally_hitbox.input_event.is_connected(
+				Callable(tactical_inputs, "_on_hitbox_input_event").bind(ally)
+			)
+			and enemy_hitbox.input_event.is_connected(
+				Callable(tactical_inputs, "_on_hitbox_input_event").bind(enemy)
+			)
+	)
+	_check(
+		"Input hitbox is larger and isolated from movement collisions",
+		is_instance_valid(ally_input_shape)
+			and is_instance_valid(ally_movement_shape)
+			and ally_input_shape.radius > ally_movement_shape.radius
+			and ally_hitbox.input_pickable
+			and ally_hitbox.collision_layer != 0
+			and ally_hitbox.collision_mask == 0
+			and not ally_hitbox.monitoring
+			and not ally.input_pickable
+	)
+	_check(
+		"Object picking is enabled and synthesized touch/mouse events are disabled",
+		ProjectSettings.get_setting("physics/common/enable_object_picking", false) == true
+			and ProjectSettings.get_setting(
+				"input_devices/pointing/emulate_mouse_from_touch",
+				true
+			) == false
+			and ProjectSettings.get_setting(
+				"input_devices/pointing/emulate_touch_from_mouse",
+				true
+			) == false
+	)
 
 	_check(
 		"Autonomous combat starts without tactical commands",
@@ -2256,16 +2596,30 @@ func _run_combat_scene_integration_tests() -> void:
 			and ally_ai.is_pursuing
 			and ally_ai.select_target() == nearer_enemy
 	)
+	_check(
+		"Scene input controller registers additional Combatant hitboxes",
+		tactical_inputs.register_combatant_input(nearer_enemy)
+	)
 
 	_check(
-		"Scene-level focus command succeeds and reaches the allied AI",
-		tactical_commands.issue_focus_target_command(ally, enemy)
+		"Scene-level ally selection succeeds",
+		tactical_inputs.select_ally(ally)
+			and tactical_inputs.get_selected_ally() == ally
+	)
+	_check(
+		"Scene-level focus command reaches the allied AI",
+		tactical_inputs.select_enemy(enemy)
 			and encounter.get_ai_for(ally) == ally_ai
 			and ally_ai.select_target() == enemy
 	)
 	_check(
+		"Scene-level enemy selection updates the allied AI focus",
+		tactical_inputs.select_enemy(nearer_enemy)
+			and ally_ai.select_target() == nearer_enemy
+	)
+	_check(
 		"Scene-level clear-focus restores autonomous target selection",
-		tactical_commands.issue_clear_focus_command(ally)
+		tactical_inputs.clear_selected_ally_focus()
 			and ally_ai.select_target() == nearer_enemy
 	)
 
@@ -2860,6 +3214,20 @@ func _on_tactical_command_rejected(
 	command_events: Array
 ) -> void:
 	command_events.append([combatant, command_type, reason])
+
+
+func _on_tactical_ally_selection_changed(
+	combatant: Combatant,
+	selection_events: Array
+) -> void:
+	selection_events.append(combatant)
+
+
+func _on_tactical_enemy_selection_changed(
+	combatant: Combatant,
+	selection_events: Array
+) -> void:
+	selection_events.append(combatant)
 
 
 func _on_multi_combatant_attack_performed(

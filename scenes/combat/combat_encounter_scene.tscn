@@ -1,8 +1,9 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/combat/combat_encounter.gd" id="1_encounter"]
 [ext_resource type="Script" path="res://scripts/combat/combat_scene_controller.gd" id="2_controller"]
 [ext_resource type="Script" path="res://scripts/combat/tactical_command_controller.gd" id="3_tactical_commands"]
+[ext_resource type="Script" path="res://scripts/combat/tactical_input_controller.gd" id="4_tactical_input"]
 
 [node name="CombatEncounterScene" type="Node2D"]
 script = ExtResource("2_controller")
@@ -12,6 +13,9 @@ script = ExtResource("1_encounter")
 
 [node name="TacticalCommandController" type="Node" parent="."]
 script = ExtResource("3_tactical_commands")
+
+[node name="TacticalInputController" type="Node" parent="."]
+script = ExtResource("4_tactical_input")
 
 [node name="Combatants" type="Node2D" parent="."]
 

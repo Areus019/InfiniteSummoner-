@@ -1,13 +1,18 @@
-[gd_scene load_steps=4 format=3 uid="uid://cpnqyen0vw3t2"]
+[gd_scene load_steps=6 format=3 uid="uid://cpnqyen0vw3t2"]
 
 [ext_resource type="Script" uid="uid://cbqyfoafs0f5c" path="res://scripts/combat/combatant.gd" id="1_lw1i0"]
 [ext_resource type="Script" path="res://scripts/combat/combatant_health_bar.gd" id="2_health_bar"]
+[ext_resource type="Script" path="res://scripts/combat/combatant_selection_indicator.gd" id="3_selection_indicator"]
 
 [sub_resource type="CircleShape2D" id="CircleShape2D_ocggq"]
 radius = 16.0
 
+[sub_resource type="CircleShape2D" id="CircleShape2D_tactical_input"]
+radius = 28.0
+
 [node name="Combatant" type="CharacterBody2D" unique_id=887161472]
 script = ExtResource("1_lw1i0")
+input_pickable = false
 
 [node name="Visual" type="Polygon2D" parent="." unique_id=1908826684]
 color = Color(0, 0, 1, 1)
@@ -25,3 +30,16 @@ offset_bottom = -22.0
 mouse_filter = 2
 show_percentage = false
 script = ExtResource("2_health_bar")
+
+[node name="SelectionIndicator" type="Node2D" parent="."]
+position = Vector2(0, 18)
+script = ExtResource("3_selection_indicator")
+
+[node name="TacticalInputHitbox" type="Area2D" parent="."]
+collision_layer = 2
+collision_mask = 0
+monitoring = false
+input_pickable = true
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="TacticalInputHitbox"]
+shape = SubResource("CircleShape2D_tactical_input")

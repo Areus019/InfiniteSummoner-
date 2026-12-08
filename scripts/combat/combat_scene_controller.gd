@@ -12,6 +12,7 @@ const ENEMY_ID: StringName = &"milestone_28_enemy"
 
 var _encounter: CombatEncounter
 var _tactical_command_controller: TacticalCommandController
+var _tactical_input_controller: TacticalInputController
 var _allies: Node2D
 var _enemies: Node2D
 var _spawned_combatants: Array[Combatant] = []
@@ -22,21 +23,30 @@ func _ready() -> void:
 	_tactical_command_controller = (
 		get_node_or_null("TacticalCommandController") as TacticalCommandController
 	)
+	_tactical_input_controller = (
+		get_node_or_null("TacticalInputController") as TacticalInputController
+	)
 	_allies = get_node_or_null("Combatants/Allies") as Node2D
 	_enemies = get_node_or_null("Combatants/Enemies") as Node2D
 	if (
 		not is_instance_valid(_encounter)
 		or not is_instance_valid(_tactical_command_controller)
+		or not is_instance_valid(_tactical_input_controller)
 		or not is_instance_valid(_allies)
 		or not is_instance_valid(_enemies)
 	):
 		push_error(
-			"Combat scene is missing its encounter, tactical command controller, or faction containers."
+			"Combat scene is missing its encounter, tactical controllers, or faction containers."
 		)
 		return
 
 	if not _tactical_command_controller.set_encounter(_encounter):
 		push_error("Combat scene failed to assign the TacticalCommandController encounter.")
+		return
+	if not _tactical_input_controller.set_tactical_command_controller(
+		_tactical_command_controller
+	):
+		push_error("Combat scene failed to configure the TacticalInputController.")
 		return
 
 	if not _encounter.encounter_ended.is_connected(_on_encounter_ended):
@@ -48,6 +58,12 @@ func get_tactical_command_controller() -> TacticalCommandController:
 	if not is_instance_valid(_tactical_command_controller):
 		return null
 	return _tactical_command_controller
+
+
+func get_tactical_input_controller() -> TacticalInputController:
+	if not is_instance_valid(_tactical_input_controller):
+		return null
+	return _tactical_input_controller
 
 
 func _start_demo_encounter() -> void:
@@ -144,6 +160,9 @@ func _create_combatant(
 	_spawned_combatants.append(combatant)
 	if not combatant.is_inside_tree():
 		push_error("Combat scene could not add a Combatant to its faction container.")
+		return null
+	if not _tactical_input_controller.register_combatant_input(combatant):
+		push_error("Combat scene failed to register a Combatant input hitbox.")
 		return null
 
 	return combatant
