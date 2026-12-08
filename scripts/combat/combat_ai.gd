@@ -4,10 +4,13 @@ class_name CombatAI
 const PURSUIT_EVALUATION_INTERVAL: float = 0.1
 const DESTINATION_UPDATE_THRESHOLD: float = 0.5
 
+@export_range(0.0, 60.0, 0.05) var attack_cooldown_seconds: float = 1.0
+
 var _controller: Combatant
 var _combatants: Array = []
 var _pursuit_active: bool = false
 var _pursuit_elapsed: float = 0.0
+var _attack_cooldown_remaining: float = 0.0
 var _current_target: Combatant
 var _last_commanded_destination: Vector2
 var _has_commanded_destination: bool = false
@@ -97,6 +100,7 @@ func _physics_process(delta: float) -> void:
 	if not _pursuit_active:
 		return
 
+	_attack_cooldown_remaining = maxf(_attack_cooldown_remaining - delta, 0.0)
 	_pursuit_elapsed += delta
 	if _pursuit_elapsed < PURSUIT_EVALUATION_INTERVAL:
 		return
@@ -118,6 +122,21 @@ func _update_pursuit() -> void:
 		return
 
 	var target_position: Vector2 = target.global_position
+	if (
+		_controller.attack_range > 0.0
+		and _controller.global_position.distance_squared_to(target_position)
+			<= _controller.attack_range * _controller.attack_range
+	):
+		if _has_issued_movement or _controller.velocity != Vector2.ZERO:
+			_controller.stop_movement()
+		_has_issued_movement = false
+		_has_commanded_destination = false
+		_current_target = target
+		if _attack_cooldown_remaining <= 0.0 and _controller.can_attack(target):
+			if _controller.attack(target):
+				_attack_cooldown_remaining = maxf(attack_cooldown_seconds, 0.0)
+		return
+
 	var target_changed: bool = (
 		not is_instance_valid(_current_target) or target != _current_target
 	)

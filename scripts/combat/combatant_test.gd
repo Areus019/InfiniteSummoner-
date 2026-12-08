@@ -8,6 +8,7 @@ const CharacterProgressionResource = preload("res://data/characters/character_pr
 
 const MAX_MOVEMENT_PHYSICS_FRAMES: int = 120
 const DESTINATION_TOLERANCE: float = 1.0
+const AI_UPDATE_INTERVAL: float = 0.1
 
 var _checks_run: int = 0
 var _checks_passed: int = 0
@@ -134,6 +135,7 @@ func _run_tests() -> void:
 	_run_target_selection_tests(ally, enemy)
 	await _run_pursuit_tests()
 	_run_attack_tests()
+	await _run_autonomous_attack_tests()
 	_finish()
 
 
@@ -674,6 +676,222 @@ func _check_attack_rejected(
 		)
 
 	_check(test_name, not eligible and not succeeded and health_unchanged)
+
+
+func _run_autonomous_attack_tests() -> void:
+	var controller: Combatant = _create_target_test_combatant(
+		&"autonomous_attacker",
+		Combatant.Faction.ALLY,
+		Vector2(4000.0, 3000.0)
+	)
+	var target: Combatant = _create_target_test_combatant(
+		&"autonomous_attack_target",
+		Combatant.Faction.ENEMY,
+		Vector2(4140.0, 3000.0)
+	)
+	var backup_target: Combatant = _create_target_test_combatant(
+		&"autonomous_backup_target",
+		Combatant.Faction.ENEMY,
+		Vector2(4260.0, 3000.0)
+	)
+	var dead_controller: Combatant = _create_target_test_combatant(
+		&"dead_autonomous_attacker",
+		Combatant.Faction.ALLY,
+		Vector2(5000.0, 3000.0)
+	)
+	var dead_controller_target: Combatant = _create_target_test_combatant(
+		&"dead_autonomous_attack_target",
+		Combatant.Faction.ENEMY,
+		Vector2(5020.0, 3000.0)
+	)
+	_check(
+		"Autonomous attack test Combatants instantiate",
+		controller != null
+			and target != null
+			and backup_target != null
+			and dead_controller != null
+			and dead_controller_target != null
+	)
+	if (
+		controller == null
+		or target == null
+		or backup_target == null
+		or dead_controller == null
+		or dead_controller_target == null
+	):
+		return
+
+	controller.movement_speed = 300.0
+	controller.attack_range = 48.0
+	controller.attack_damage = 10
+	var target_state: CharacterStateResource = _create_character_state(
+		&"autonomous_attack_target_state",
+		"Autonomous Attack Target"
+	)
+	target.set_character_state(target_state)
+	var backup_state: CharacterStateResource = _create_character_state(
+		&"autonomous_backup_state",
+		"Autonomous Backup Target"
+	)
+	backup_target.set_character_state(backup_state)
+
+	var attack_ai: CombatAI = CombatAIResource.new()
+	add_child(attack_ai)
+	attack_ai.attack_cooldown_seconds = 0.6
+	attack_ai.set_controller(controller)
+	attack_ai.set_combatants([controller, target, backup_target])
+	controller.attack_performed.connect(_on_attack_performed)
+
+	var initial_attack_count: int = _attack_signal_count
+	var initial_target_distance: float = controller.global_position.distance_to(
+		target.global_position
+	)
+	attack_ai.start_pursuit()
+	attack_ai.start_pursuit()
+	_check(
+		"Autonomous attacker pursues an enemy outside attack range",
+		attack_ai.is_pursuing
+			and _attack_signal_count == initial_attack_count
+			and controller.global_position.distance_to(target.global_position)
+				== initial_target_distance
+	)
+
+	var moved_toward_target: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if (
+			controller.global_position.distance_to(target.global_position)
+			< initial_target_distance - 1.0
+		):
+			moved_toward_target = true
+			break
+	_check("AI approaches an enemy outside attack range", moved_toward_target)
+
+	var first_attack_landed: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if _attack_signal_count >= initial_attack_count + 1:
+			first_attack_landed = true
+			break
+	_check(
+		"AI attacks after entering attack range",
+		first_attack_landed
+			and _attack_signal_count == initial_attack_count + 1
+			and _last_attack_target == target
+			and target_state.current_health == target_state.max_health - controller.attack_damage
+	)
+	_check(
+		"AI stops moving after entering attack range",
+		controller.velocity == Vector2.ZERO
+			and controller.global_position.distance_to(target.global_position)
+				<= controller.attack_range
+	)
+
+	attack_ai.start_pursuit()
+	attack_ai.start_pursuit()
+	_check(
+		"Repeated pursuit starts do not duplicate an attack",
+		_attack_signal_count == initial_attack_count + 1
+	)
+	var health_after_first_attack: int = target_state.current_health
+	await get_tree().create_timer(
+		attack_ai.attack_cooldown_seconds * 0.5,
+		true,
+		true
+	).timeout
+	_check(
+		"AI does not attack again before cooldown expires",
+		_attack_signal_count == initial_attack_count + 1
+			and target_state.current_health == health_after_first_attack
+	)
+
+	await get_tree().create_timer(
+		attack_ai.attack_cooldown_seconds + AI_UPDATE_INTERVAL,
+		true,
+		true
+	).timeout
+	_check(
+		"AI attacks again after cooldown expires",
+		_attack_signal_count == initial_attack_count + 2
+			and target_state.current_health == health_after_first_attack - controller.attack_damage
+	)
+
+	backup_target.global_position = controller.global_position + Vector2(500.0, 0.0)
+	target.global_position = controller.global_position + Vector2(0.0, 160.0)
+	var position_before_reapproach: Vector2 = controller.global_position
+	var resumed_pursuit: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if controller.global_position.distance_to(position_before_reapproach) > 1.0:
+			resumed_pursuit = true
+			break
+	_check(
+		"AI resumes pursuit when the target leaves attack range",
+		resumed_pursuit
+			and controller.global_position.distance_to(target.global_position)
+				< position_before_reapproach.distance_to(target.global_position)
+	)
+
+	var target_distance_before_death: float = controller.global_position.distance_to(
+		backup_target.global_position
+	)
+	target_state.apply_damage(target_state.current_health)
+	var switched_target: bool = attack_ai.select_target() == backup_target
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if (
+			controller.global_position.distance_to(backup_target.global_position)
+			< target_distance_before_death - 1.0
+		):
+			break
+	_check(
+		"AI switches targets when the current target dies",
+		switched_target
+			and not target_state.is_alive
+			and controller.global_position.distance_to(backup_target.global_position)
+				< target_distance_before_death
+	)
+
+	attack_ai.stop_pursuit()
+	backup_target.global_position = controller.global_position + Vector2(20.0, 0.0)
+	var attacks_before_stop: int = _attack_signal_count
+	await get_tree().create_timer(
+		attack_ai.attack_cooldown_seconds + AI_UPDATE_INTERVAL,
+		true,
+		true
+	).timeout
+	_check(
+		"Stopping pursuit prevents subsequent attacks",
+		not attack_ai.is_pursuing
+			and _attack_signal_count == attacks_before_stop
+			and controller.velocity == Vector2.ZERO
+	)
+
+	var dead_controller_state: CharacterStateResource = _create_character_state(
+		&"dead_autonomous_controller_state",
+		"Dead Autonomous Controller"
+	)
+	dead_controller_state.apply_damage(dead_controller_state.max_health)
+	dead_controller.set_character_state(dead_controller_state)
+	dead_controller.attack_range = 48.0
+	var dead_controller_ai: CombatAI = CombatAIResource.new()
+	add_child(dead_controller_ai)
+	dead_controller_ai.set_controller(dead_controller)
+	dead_controller_ai.set_combatants([dead_controller, dead_controller_target])
+	dead_controller.attack_performed.connect(_on_attack_performed)
+	var attacks_before_dead_controller: int = _attack_signal_count
+	dead_controller_ai.start_pursuit()
+	await get_tree().create_timer(
+		AI_UPDATE_INTERVAL * 2.0,
+		true,
+		true
+	).timeout
+	_check(
+		"Dead controllers cannot attack",
+		not dead_controller_ai.is_pursuing
+			and _attack_signal_count == attacks_before_dead_controller
+			and dead_controller_target.is_alive()
+	)
 
 
 func _create_target_test_combatant(
