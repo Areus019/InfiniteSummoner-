@@ -135,6 +135,11 @@ func _update_pursuit() -> void:
 		if _attack_cooldown_remaining <= 0.0 and _controller.can_attack(target):
 			if _controller.attack(target):
 				_attack_cooldown_remaining = maxf(attack_cooldown_seconds, 0.0)
+				if not is_instance_valid(target) or not target.is_alive():
+					_current_target = null
+					_last_commanded_destination = Vector2.ZERO
+					_has_commanded_destination = false
+					_has_issued_movement = false
 		return
 
 	var target_changed: bool = (

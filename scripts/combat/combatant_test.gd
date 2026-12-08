@@ -136,6 +136,7 @@ func _run_tests() -> void:
 	await _run_pursuit_tests()
 	_run_attack_tests()
 	await _run_autonomous_attack_tests()
+	await _run_target_lifecycle_tests()
 	_finish()
 
 
@@ -892,6 +893,146 @@ func _run_autonomous_attack_tests() -> void:
 			and _attack_signal_count == attacks_before_dead_controller
 			and dead_controller_target.is_alive()
 	)
+
+
+func _run_target_lifecycle_tests() -> void:
+	var controller: Combatant = _create_target_test_combatant(
+		&"lifecycle_controller",
+		Combatant.Faction.ALLY,
+		Vector2(7000.0, 4000.0)
+	)
+	var first_target: Combatant = _create_target_test_combatant(
+		&"lifecycle_first_target",
+		Combatant.Faction.ENEMY,
+		Vector2(7020.0, 4000.0)
+	)
+	var backup_target: Combatant = _create_target_test_combatant(
+		&"lifecycle_backup_target",
+		Combatant.Faction.ENEMY,
+		Vector2(7300.0, 4000.0)
+	)
+	_check(
+		"Target-lifecycle Combatants instantiate",
+		controller != null and first_target != null and backup_target != null
+	)
+	if controller == null or first_target == null or backup_target == null:
+		return
+
+	controller.attack_range = 40.0
+	controller.attack_damage = 100
+	controller.movement_speed = 240.0
+	var first_state: CharacterStateResource = _create_character_state(
+		&"lifecycle_first_target_state",
+		"Lifecycle First Target"
+	)
+	first_target.set_character_state(first_state)
+	var backup_state: CharacterStateResource = _create_character_state(
+		&"lifecycle_backup_target_state",
+		"Lifecycle Backup Target"
+	)
+	backup_target.set_character_state(backup_state)
+
+	var lifecycle_ai: CombatAI = CombatAIResource.new()
+	add_child(lifecycle_ai)
+	lifecycle_ai.attack_cooldown_seconds = 0.3
+	lifecycle_ai.set_controller(controller)
+	lifecycle_ai.set_combatants([controller, first_target, backup_target])
+	controller.movement_started.connect(_on_movement_started)
+	controller.movement_stopped.connect(_on_movement_stopped)
+	controller.attack_performed.connect(_on_attack_performed)
+
+	var attacks_before_lifecycle: int = _attack_signal_count
+	lifecycle_ai.start_pursuit()
+	var first_attack_observed: bool = false
+	for _frame in range(30):
+		await get_tree().physics_frame
+		if _attack_signal_count > attacks_before_lifecycle:
+			first_attack_observed = true
+			break
+	_check(
+		"Defeated target is discarded and another opponent is selected",
+		first_attack_observed
+			and not first_state.is_alive
+			and lifecycle_ai.select_target() == backup_target
+			and _attack_signal_count == attacks_before_lifecycle + 1
+			and _last_attack_target == first_target
+	)
+	var first_target_collision: CollisionShape2D = first_target.get_node(
+		"CollisionShape2D"
+	) as CollisionShape2D
+	first_target_collision.set_deferred("disabled", true)
+
+	var starts_before_backup_pursuit: int = _movement_started_count
+	var backup_distance_before_pursuit: float = controller.global_position.distance_to(
+		backup_target.global_position
+	)
+	for _frame in range(30):
+		await get_tree().physics_frame
+		if _movement_started_count > starts_before_backup_pursuit:
+			break
+	var moved_toward_backup: bool = false
+	for _frame in range(8):
+		await get_tree().physics_frame
+		if (
+			controller.global_position.distance_to(backup_target.global_position)
+			< backup_distance_before_pursuit - 1.0
+		):
+			moved_toward_backup = true
+	_check(
+		"AI attacks the first target once and pursues the backup",
+		lifecycle_ai.select_target() == backup_target
+			and _movement_started_count == starts_before_backup_pursuit + 1
+			and moved_toward_backup
+			and _attack_signal_count == attacks_before_lifecycle + 1
+			and _last_attack_target == first_target
+	)
+
+	var stops_before_all_targets_defeated: int = _movement_stopped_count
+	backup_state.apply_damage(backup_state.current_health)
+	for _frame in range(30):
+		await get_tree().physics_frame
+		if _movement_stopped_count > stops_before_all_targets_defeated:
+			break
+	_check(
+		"AI stops moving while remaining active with no valid opponents",
+		lifecycle_ai.is_pursuing
+			and lifecycle_ai.select_target() == null
+			and _movement_stopped_count == stops_before_all_targets_defeated + 1
+			and controller.velocity == Vector2.ZERO
+	)
+
+	var introduced_target: Combatant = _create_target_test_combatant(
+		&"lifecycle_introduced_target",
+		Combatant.Faction.ENEMY,
+		controller.global_position + Vector2(180.0, 0.0)
+	)
+	if introduced_target == null:
+		_check("Active AI acquires a newly supplied opponent", false)
+		lifecycle_ai.stop_pursuit()
+		return
+
+	var starts_before_reacquisition: int = _movement_started_count
+	lifecycle_ai.set_combatants([controller, first_target, backup_target, introduced_target])
+	_check(
+		"Active AI acquires a newly supplied opponent",
+		lifecycle_ai.is_pursuing
+			and lifecycle_ai.select_target() == introduced_target
+			and _movement_started_count == starts_before_reacquisition + 1
+	)
+
+	var stops_before_freed_target: int = _movement_stopped_count
+	introduced_target.free()
+	for _frame in range(30):
+		await get_tree().physics_frame
+		if _movement_stopped_count > stops_before_freed_target:
+			break
+	_check(
+		"AI releases a freed active target and stops movement",
+		lifecycle_ai.select_target() == null
+			and _movement_stopped_count == stops_before_freed_target + 1
+			and controller.velocity == Vector2.ZERO
+	)
+	lifecycle_ai.stop_pursuit()
 
 
 func _create_target_test_combatant(
