@@ -1,0 +1,186 @@
+extends Node2D
+
+const CombatantScene: PackedScene = preload("res://scenes/combat/combatant.tscn")
+const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
+const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
+const FoundationDefinition: CharacterDefinitionResource = preload(
+	"res://data/characters/foundation_example.tres"
+)
+
+const ALLY_ID: StringName = &"milestone_28_ally"
+const ENEMY_ID: StringName = &"milestone_28_enemy"
+
+var _encounter: CombatEncounter
+var _allies: Node2D
+var _enemies: Node2D
+var _spawned_combatants: Array[Combatant] = []
+
+
+func _ready() -> void:
+	_encounter = get_node_or_null("CombatEncounter") as CombatEncounter
+	_allies = get_node_or_null("Combatants/Allies") as Node2D
+	_enemies = get_node_or_null("Combatants/Enemies") as Node2D
+	if (
+		not is_instance_valid(_encounter)
+		or not is_instance_valid(_allies)
+		or not is_instance_valid(_enemies)
+	):
+		push_error("Combat scene is missing its encounter or faction containers.")
+		return
+
+	if not _encounter.encounter_ended.is_connected(_on_encounter_ended):
+		_encounter.encounter_ended.connect(_on_encounter_ended)
+	_start_demo_encounter()
+
+
+func _start_demo_encounter() -> void:
+	var ally: Combatant = _create_combatant(
+		ALLY_ID,
+		"Demo Ally",
+		Combatant.Faction.ALLY,
+		_allies,
+		Vector2(320.0, 360.0),
+		160.0,
+		48.0,
+		60
+	)
+	if ally == null:
+		_cleanup_failed_initialization()
+		return
+
+	var enemy: Combatant = _create_combatant(
+		ENEMY_ID,
+		"Demo Enemy",
+		Combatant.Faction.ENEMY,
+		_enemies,
+		Vector2(960.0, 360.0),
+		160.0,
+		48.0,
+		20
+	)
+	if enemy == null:
+		_cleanup_failed_initialization()
+		return
+
+	var ally_ai: CombatAI = _encounter.register_combatant(ally)
+	if not is_instance_valid(ally_ai) or _encounter.get_ai_for(ally) != ally_ai:
+		push_error("Combat scene failed to register the ally.")
+		_cleanup_failed_initialization()
+		return
+	print("Registered %s in %s." % [ally.display_name, _allies.name])
+
+	var enemy_ai: CombatAI = _encounter.register_combatant(enemy)
+	if not is_instance_valid(enemy_ai) or _encounter.get_ai_for(enemy) != enemy_ai:
+		push_error("Combat scene failed to register the enemy.")
+		_cleanup_failed_initialization()
+		return
+	print("Registered %s in %s." % [enemy.display_name, _enemies.name])
+
+	if not _encounter.start_encounter():
+		push_error("Combat scene could not start the encounter.")
+		_cleanup_failed_initialization()
+		return
+
+	print("Combat encounter started with one ally and one enemy.")
+
+
+func _create_combatant(
+	combatant_id: StringName,
+	unit_name: String,
+	unit_faction: Combatant.Faction,
+	faction_container: Node2D,
+	unit_position: Vector2,
+	unit_movement_speed: float,
+	unit_attack_range: float,
+	unit_attack_damage: int
+) -> Combatant:
+	var combatant_node: Node = CombatantScene.instantiate()
+	var combatant: Combatant = combatant_node as Combatant
+	if combatant == null:
+		if is_instance_valid(combatant_node):
+			combatant_node.queue_free()
+		push_error("Combat scene failed to instantiate a Combatant.")
+		return null
+
+	var character_state: CharacterStateResource = _create_character_state(
+		combatant_id,
+		unit_name
+	)
+	if not is_instance_valid(character_state):
+		combatant.queue_free()
+		return null
+
+	combatant.combatant_id = combatant_id
+	combatant.display_name = unit_name
+	combatant.faction = unit_faction
+	combatant.position = unit_position
+	combatant.movement_speed = unit_movement_speed
+	combatant.attack_range = unit_attack_range
+	combatant.attack_damage = unit_attack_damage
+	combatant.set_character_state(character_state)
+	if not combatant.is_alive():
+		push_error("Combat scene failed to assign a living CharacterState.")
+		combatant.queue_free()
+		return null
+
+	faction_container.add_child(combatant)
+	_spawned_combatants.append(combatant)
+	if not combatant.is_inside_tree():
+		push_error("Combat scene could not add a Combatant to its faction container.")
+		return null
+
+	return combatant
+
+
+func _create_character_state(
+	character_id: StringName,
+	character_name: String
+) -> CharacterStateResource:
+	if FoundationDefinition.progression == null:
+		push_error("Foundation example definition has no progression data.")
+		return null
+
+	var definition: CharacterDefinitionResource = (
+		FoundationDefinition.duplicate(true) as CharacterDefinitionResource
+	)
+	if definition == null or definition.progression == null:
+		push_error("Combat scene failed to duplicate the Foundation character definition.")
+		return null
+
+	definition.character_id = character_id
+	definition.character_name = character_name
+	var character_state: CharacterStateResource = CharacterStateResource.new(definition)
+	if (
+		not is_instance_valid(character_state)
+		or not character_state.is_alive
+		or character_state.current_health <= 0
+	):
+		push_error("Combat scene failed to create a valid CharacterState.")
+		return null
+
+	return character_state
+
+
+func _cleanup_failed_initialization() -> void:
+	if is_instance_valid(_encounter):
+		if _encounter.state == CombatEncounter.EncounterState.ACTIVE:
+			_encounter.end_encounter()
+		for combatant in _spawned_combatants:
+			if is_instance_valid(combatant):
+				_encounter.unregister_combatant(combatant)
+				combatant.queue_free()
+	_spawned_combatants.clear()
+
+
+func _on_encounter_ended(outcome: int) -> void:
+	match outcome:
+		CombatEncounter.Outcome.ALLY_VICTORY:
+			print("Combat encounter ended: Ally victory.")
+		CombatEncounter.Outcome.ENEMY_VICTORY:
+			print("Combat encounter ended: Enemy victory.")
+		CombatEncounter.Outcome.DRAW:
+			print("Combat encounter ended: Draw.")
+		CombatEncounter.Outcome.ABORTED:
+			print("Combat encounter ended: Aborted.")
+		_:
+			push_error("Combat encounter ended with an unknown outcome: %d." % outcome)

@@ -1,0 +1,16 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/combat_encounter.gd" id="1_encounter"]
+[ext_resource type="Script" path="res://scripts/combat/combat_scene_controller.gd" id="2_controller"]
+
+[node name="CombatEncounterScene" type="Node2D"]
+script = ExtResource("2_controller")
+
+[node name="CombatEncounter" type="Node" parent="."]
+script = ExtResource("1_encounter")
+
+[node name="Combatants" type="Node2D" parent="."]
+
+[node name="Allies" type="Node2D" parent="Combatants"]
+
+[node name="Enemies" type="Node2D" parent="Combatants"]
