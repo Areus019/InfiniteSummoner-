@@ -1,6 +1,7 @@
 extends Node2D
 
 const CombatantScene: PackedScene = preload("res://scenes/combat/combatant.tscn")
+const CombatAIResource = preload("res://scripts/combat/combat_ai.gd")
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
@@ -127,7 +128,146 @@ func _run_tests() -> void:
 		enemy.global_position == enemy_position and enemy.velocity == Vector2.ZERO
 	)
 
+	_run_target_selection_tests(ally, enemy)
 	_finish()
+
+
+func _run_target_selection_tests(ally: Combatant, enemy: Combatant) -> void:
+	var same_faction_ally: Combatant = _create_target_test_combatant(
+		&"target_test_ally",
+		Combatant.Faction.ALLY,
+		Vector2(165.0, 128.0)
+	)
+	var near_enemy: Combatant = _create_target_test_combatant(
+		&"near_target_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(170.0, 128.0)
+	)
+	var far_enemy: Combatant = _create_target_test_combatant(
+		&"far_target_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(500.0, 128.0)
+	)
+	var same_faction_enemy: Combatant = _create_target_test_combatant(
+		&"target_test_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(319.0, 128.0)
+	)
+	var near_ally: Combatant = _create_target_test_combatant(
+		&"near_target_ally",
+		Combatant.Faction.ALLY,
+		Vector2(300.0, 128.0)
+	)
+	var dead_enemy: Combatant = _create_target_test_combatant(
+		&"dead_target_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(165.0, 128.0)
+	)
+	_check(
+		"Target-selection test Combatants instantiate",
+		same_faction_ally != null
+			and near_enemy != null
+			and far_enemy != null
+			and same_faction_enemy != null
+			and near_ally != null
+			and dead_enemy != null
+	)
+	if (
+		same_faction_ally == null
+		or near_enemy == null
+		or far_enemy == null
+		or same_faction_enemy == null
+		or near_ally == null
+		or dead_enemy == null
+	):
+		return
+
+	var dead_state: CharacterStateResource = _create_character_state(
+		&"dead_target_state",
+		"Dead Target"
+	)
+	dead_state.apply_damage(dead_state.max_health)
+	dead_enemy.set_character_state(dead_state)
+
+	var ally_ai: CombatAI = CombatAIResource.new()
+	ally_ai.set_controller(ally)
+	ally_ai.set_combatants([null, ally, same_faction_ally, far_enemy, near_enemy, dead_enemy])
+	_check(
+		"Ally selects the nearest living enemy",
+		ally_ai.select_target() == near_enemy
+	)
+
+	var enemy_ai: CombatAI = CombatAIResource.new()
+	enemy_ai.set_controller(same_faction_enemy)
+	enemy_ai.set_combatants(
+		[same_faction_enemy, near_enemy, ally, same_faction_ally, near_ally]
+	)
+	_check(
+		"Enemy selects the nearest living ally",
+		enemy_ai.select_target() == near_ally
+	)
+
+	ally_ai.set_combatants([ally])
+	_check("AI ignores its own Combatant", ally_ai.select_target() == null)
+
+	ally_ai.set_combatants([same_faction_ally, far_enemy])
+	_check("AI ignores same-faction Combatants", ally_ai.select_target() == far_enemy)
+
+	ally_ai.set_combatants([dead_enemy, far_enemy])
+	_check("AI ignores dead opponents", ally_ai.select_target() == far_enemy)
+
+	ally_ai.set_combatants([null, ally, same_faction_ally, dead_enemy])
+	_check("AI returns null when no valid opponent exists", ally_ai.select_target() == null)
+
+	ally_ai.set_combatants([far_enemy])
+	var initial_target: Combatant = ally_ai.select_target()
+	ally_ai.set_combatants([far_enemy, near_enemy])
+	_check(
+		"AI selects a newly introduced nearer target",
+		initial_target == far_enemy and ally_ai.select_target() == near_enemy
+	)
+
+	var freed_candidate: Combatant = _create_target_test_combatant(
+		&"freed_target_candidate",
+		Combatant.Faction.ENEMY,
+		Vector2(180.0, 128.0)
+	)
+	_check("Freed-reference test Combatant instantiates", freed_candidate != null)
+	if freed_candidate == null:
+		return
+
+	ally_ai.set_combatants([freed_candidate, far_enemy])
+	freed_candidate.free()
+	_check(
+		"AI ignores freed references and selects a valid opponent",
+		ally_ai.select_target() == far_enemy
+	)
+
+	var non_combatant_object: Resource = Resource.new()
+	ally_ai.set_combatants(["not a Combatant", non_combatant_object, far_enemy])
+	_check(
+		"AI ignores non-Combatant candidate values",
+		ally_ai.select_target() == far_enemy
+	)
+
+
+func _create_target_test_combatant(
+	combatant_id: StringName,
+	faction: Combatant.Faction,
+	world_position: Vector2
+) -> Combatant:
+	var combatant: Combatant = CombatantScene.instantiate() as Combatant
+	if combatant == null:
+		return null
+
+	add_child(combatant)
+	combatant.combatant_id = combatant_id
+	combatant.faction = faction
+	combatant.global_position = world_position
+	combatant.set_character_state(
+		_create_character_state(combatant_id, String(combatant_id))
+	)
+	return combatant
 
 
 func _create_character_state(
