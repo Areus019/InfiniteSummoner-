@@ -2,6 +2,7 @@ extends Node2D
 
 const CombatantScene: PackedScene = preload("res://scenes/combat/combatant.tscn")
 const CombatAIResource = preload("res://scripts/combat/combat_ai.gd")
+const CombatEncounterResource = preload("res://scripts/combat/combat_encounter.gd")
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
@@ -138,6 +139,7 @@ func _run_tests() -> void:
 	await _run_autonomous_attack_tests()
 	await _run_target_lifecycle_tests()
 	await _run_multi_combatant_engagement_tests()
+	await _run_combat_encounter_tests()
 	_finish()
 
 
@@ -1293,6 +1295,493 @@ func _run_multi_combatant_engagement_tests() -> void:
 	await get_tree().process_frame
 
 
+func _run_combat_encounter_tests() -> void:
+	await _run_invalid_encounter_setup_test()
+	await _run_encounter_roster_lifecycle_test()
+	await _run_freed_encounter_combatant_test()
+	await _run_encounter_outcome_test(
+		&"encounter_enemy_victory",
+		"Encounter reports enemy victory",
+		CombatEncounter.Outcome.ENEMY_VICTORY,
+		true,
+		false
+	)
+	await _run_encounter_outcome_test(
+		&"encounter_draw",
+		"Encounter reports a draw when both factions are defeated",
+		CombatEncounter.Outcome.DRAW,
+		true,
+		true
+	)
+	await _run_encounter_outcome_test(
+		&"encounter_aborted",
+		"Manual encounter end reports ABORTED once",
+		CombatEncounter.Outcome.ABORTED,
+		false,
+		false,
+		true
+	)
+
+
+func _run_invalid_encounter_setup_test() -> void:
+	var ally_state: CharacterStateResource = _create_character_state(
+		&"invalid_encounter_ally_state",
+		"Invalid Encounter Ally"
+	)
+	var dead_enemy_state: CharacterStateResource = _create_character_state(
+		&"invalid_encounter_dead_enemy_state",
+		"Invalid Encounter Dead Enemy"
+	)
+	dead_enemy_state.apply_damage(dead_enemy_state.max_health)
+	var ally: Combatant = _create_encounter_test_combatant(
+		&"invalid_encounter_ally",
+		Combatant.Faction.ALLY,
+		Vector2(24000.0, 9000.0),
+		ally_state
+	)
+	var dead_enemy: Combatant = _create_encounter_test_combatant(
+		&"invalid_encounter_dead_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(24200.0, 9000.0),
+		dead_enemy_state
+	)
+	if ally == null or dead_enemy == null:
+		_check("Invalid-setup Combatants instantiate", false)
+		await _cleanup_encounter_test(null, [ally, dead_enemy])
+		return
+
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	add_child(encounter)
+	var ally_ai: CombatAI = encounter.register_combatant(ally)
+	var dead_enemy_ai: CombatAI = encounter.register_combatant(dead_enemy)
+	var invalid_start_rejected: bool = not encounter.start_encounter()
+	var stayed_unstarted: bool = (
+		encounter.state == CombatEncounter.EncounterState.NOT_STARTED
+		and not ally_ai.is_pursuing
+		and not dead_enemy_ai.is_pursuing
+	)
+
+	var living_enemy_state: CharacterStateResource = _create_character_state(
+		&"invalid_encounter_living_enemy_state",
+		"Encounter Opponent Added"
+	)
+	var living_enemy: Combatant = _create_encounter_test_combatant(
+		&"invalid_encounter_living_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(24200.0, 9100.0),
+		living_enemy_state
+	)
+	var living_enemy_ai: CombatAI
+	if living_enemy != null:
+		living_enemy_ai = encounter.register_combatant(living_enemy)
+	var corrected_setup_started: bool = (
+		living_enemy != null
+		and encounter.start_encounter()
+		and encounter.state == CombatEncounter.EncounterState.ACTIVE
+		and ally_ai.is_pursuing
+		and is_instance_valid(living_enemy_ai)
+		and living_enemy_ai.is_pursuing
+	)
+	_check(
+		"Encounter rejects a faction with no living Combatants and can start after roster correction",
+		invalid_start_rejected and stayed_unstarted and corrected_setup_started
+	)
+	var participants: Array = [ally, dead_enemy, living_enemy]
+	await _cleanup_encounter_test(encounter, participants)
+
+
+func _run_encounter_roster_lifecycle_test() -> void:
+	var ally_one_state: CharacterStateResource = _create_character_state(
+		&"encounter_roster_ally_one_state",
+		"Encounter Ally One"
+	)
+	var ally_two_state: CharacterStateResource = _create_character_state(
+		&"encounter_roster_ally_two_state",
+		"Encounter Ally Two"
+	)
+	var enemy_one_state: CharacterStateResource = _create_character_state(
+		&"encounter_roster_enemy_one_state",
+		"Encounter Enemy One"
+	)
+	var enemy_two_state: CharacterStateResource = _create_character_state(
+		&"encounter_roster_enemy_two_state",
+		"Encounter Enemy Two"
+	)
+	var ally_one: Combatant = _create_encounter_test_combatant(
+		&"encounter_roster_ally_one",
+		Combatant.Faction.ALLY,
+		Vector2(26000.0, 9000.0),
+		ally_one_state
+	)
+	var ally_two: Combatant = _create_encounter_test_combatant(
+		&"encounter_roster_ally_two",
+		Combatant.Faction.ALLY,
+		Vector2(26000.0, 9500.0),
+		ally_two_state
+	)
+	var enemy_one: Combatant = _create_encounter_test_combatant(
+		&"encounter_roster_enemy_one",
+		Combatant.Faction.ENEMY,
+		Vector2(26072.0, 9000.0),
+		enemy_one_state
+	)
+	var enemy_two: Combatant = _create_encounter_test_combatant(
+		&"encounter_roster_enemy_two",
+		Combatant.Faction.ENEMY,
+		Vector2(26072.0, 9500.0),
+		enemy_two_state
+	)
+	if ally_one == null or ally_two == null or enemy_one == null or enemy_two == null:
+		_check("Encounter roster Combatants instantiate", false)
+		await _cleanup_encounter_test(
+			null,
+			[ally_one, ally_two, enemy_one, enemy_two]
+		)
+		return
+
+	for combatant in [ally_one, ally_two, enemy_one, enemy_two]:
+		combatant.attack_damage = 1
+		combatant.attack_range = 40.0
+		combatant.movement_speed = 240.0
+
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	add_child(encounter)
+	var ally_one_ai: CombatAI = encounter.register_combatant(ally_one)
+	var ally_two_ai: CombatAI = encounter.register_combatant(ally_two)
+	var enemy_one_ai: CombatAI = encounter.register_combatant(enemy_one)
+	var enemy_two_ai: CombatAI = encounter.register_combatant(enemy_two)
+	var duplicate_ai: CombatAI = encounter.register_combatant(ally_one)
+	_check(
+		"Encounter registers multiple allies and enemies",
+		is_instance_valid(ally_one_ai)
+			and is_instance_valid(ally_two_ai)
+			and is_instance_valid(enemy_one_ai)
+			and is_instance_valid(enemy_two_ai)
+	)
+	_check("Duplicate registration returns the existing AI", duplicate_ai == ally_one_ai)
+	_check(
+		"Encounter maintains exactly one AI per Combatant",
+		encounter.get_ai_for(ally_one) == ally_one_ai
+			and encounter.get_ai_for(ally_two) == ally_two_ai
+			and encounter.get_ai_for(enemy_one) == enemy_one_ai
+			and encounter.get_ai_for(enemy_two) == enemy_two_ai
+			and ally_one_ai != ally_two_ai
+			and ally_one_ai != enemy_one_ai
+			and ally_one_ai != enemy_two_ai
+			and ally_two_ai != enemy_one_ai
+			and ally_two_ai != enemy_two_ai
+			and enemy_one_ai != enemy_two_ai
+	)
+	_check(
+		"Every AI receives the complete opposing roster",
+		ally_one_ai.select_target() == enemy_one
+			and ally_two_ai.select_target() == enemy_two
+			and enemy_one_ai.select_target() == ally_one
+			and enemy_two_ai.select_target() == ally_two
+	)
+
+	var outcome_events: Array[int] = []
+	encounter.encounter_ended.connect(_on_encounter_outcome_recorded.bind(outcome_events))
+	var started: bool = encounter.start_encounter()
+	var duplicate_start_rejected: bool = not encounter.start_encounter()
+	_check(
+		"Valid encounter starts all assigned AIs once",
+		started
+			and encounter.state == CombatEncounter.EncounterState.ACTIVE
+			and ally_one_ai.is_pursuing
+			and ally_two_ai.is_pursuing
+			and enemy_one_ai.is_pursuing
+			and enemy_two_ai.is_pursuing
+			and duplicate_start_rejected
+	)
+
+	var late_enemy_state: CharacterStateResource = _create_character_state(
+		&"encounter_late_enemy_state",
+		"Late Encounter Enemy"
+	)
+	var late_enemy: Combatant = _create_encounter_test_combatant(
+		&"encounter_late_enemy",
+		Combatant.Faction.ENEMY,
+		ally_one.global_position + Vector2(0.0, 55.0),
+		late_enemy_state
+	)
+	var late_enemy_ai: CombatAI
+	if late_enemy != null:
+		late_enemy.attack_damage = 1
+		late_enemy_ai = encounter.register_combatant(late_enemy)
+	_check(
+		"Active registration updates all rosters and creates one AI",
+		is_instance_valid(late_enemy)
+			and is_instance_valid(late_enemy_ai)
+			and encounter.get_ai_for(late_enemy) == late_enemy_ai
+			and ally_one_ai.select_target() == late_enemy
+			and late_enemy_ai.is_pursuing
+			and encounter.state == CombatEncounter.EncounterState.ACTIVE
+	)
+	if late_enemy != null:
+		encounter.unregister_combatant(late_enemy)
+	_check(
+		"Active unregistration removes the AI and refreshes remaining rosters",
+		is_instance_valid(late_enemy)
+			and encounter.get_ai_for(late_enemy) == null
+			and ally_one_ai.select_target() == enemy_one
+			and encounter.state == CombatEncounter.EncounterState.ACTIVE
+			and late_enemy.is_alive()
+	)
+
+	var distance_to_backup: float = ally_one.global_position.distance_to(enemy_two.global_position)
+	enemy_one_state.apply_damage(enemy_one_state.current_health)
+	var ally_one_reacquired: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		ally_one_reacquired = (
+			ally_one_ai.select_target() == enemy_two
+			and ally_one.global_position.distance_to(enemy_two.global_position)
+				< distance_to_backup - 1.0
+		)
+		if ally_one_reacquired and not enemy_one_ai.is_pursuing:
+			break
+	_check(
+		"Defeated Combatant remains registered while its AI stops",
+		not enemy_one_state.is_alive
+			and encounter.get_ai_for(enemy_one) == enemy_one_ai
+			and not enemy_one_ai.is_pursuing
+			and encounter.state == CombatEncounter.EncounterState.ACTIVE
+	)
+	_check(
+		"Remaining AI reacquires a living opponent",
+		ally_one_reacquired
+			and ally_two_ai.is_pursuing
+			and ally_two_ai.select_target() == enemy_two
+	)
+
+	enemy_two_state.apply_damage(enemy_two_state.current_health)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if not outcome_events.is_empty():
+			break
+	await get_tree().process_frame
+	_check(
+		"Encounter declares ally victory once and stops every AI",
+		encounter.state == CombatEncounter.EncounterState.ENDED
+			and outcome_events.size() == 1
+			and outcome_events[0] == CombatEncounter.Outcome.ALLY_VICTORY
+			and not is_instance_valid(ally_one_ai)
+			and not is_instance_valid(ally_two_ai)
+			and not is_instance_valid(enemy_one_ai)
+			and not is_instance_valid(enemy_two_ai)
+			and encounter.get_ai_for(ally_one) == null
+			and encounter.get_ai_for(ally_two) == null
+			and encounter.get_ai_for(enemy_one) == null
+			and encounter.get_ai_for(enemy_two) == null
+	)
+	var late_registration_rejected: bool = encounter.register_combatant(late_enemy) == null
+	encounter.end_encounter()
+	encounter.end_encounter()
+	_check(
+		"Ended encounter rejects registration and repeated end emits no duplicate outcome",
+		late_registration_rejected and outcome_events.size() == 1
+	)
+	_check(
+		"Encounter cleanup preserves registered Combatants",
+		is_instance_valid(ally_one)
+			and is_instance_valid(ally_two)
+			and is_instance_valid(enemy_one)
+			and is_instance_valid(enemy_two)
+			and ally_one.is_inside_tree()
+			and ally_two.is_inside_tree()
+			and enemy_one.is_inside_tree()
+			and enemy_two.is_inside_tree()
+			and encounter.get_ai_for(ally_one) == null
+	)
+	await _cleanup_encounter_test(
+		encounter,
+		[ally_one, ally_two, enemy_one, enemy_two, late_enemy]
+	)
+
+
+func _run_freed_encounter_combatant_test() -> void:
+	var ally_state: CharacterStateResource = _create_character_state(
+		&"freed_encounter_ally_state",
+		"Freed Encounter Ally"
+	)
+	var freed_enemy_state: CharacterStateResource = _create_character_state(
+		&"freed_encounter_enemy_state",
+		"Freed Encounter Enemy"
+	)
+	var backup_enemy_state: CharacterStateResource = _create_character_state(
+		&"freed_encounter_backup_state",
+		"Freed Encounter Backup"
+	)
+	var ally: Combatant = _create_encounter_test_combatant(
+		&"freed_encounter_ally",
+		Combatant.Faction.ALLY,
+		Vector2(28000.0, 9000.0),
+		ally_state
+	)
+	var freed_enemy: Combatant = _create_encounter_test_combatant(
+		&"freed_encounter_enemy",
+		Combatant.Faction.ENEMY,
+		Vector2(28072.0, 9000.0),
+		freed_enemy_state
+	)
+	var backup_enemy: Combatant = _create_encounter_test_combatant(
+		&"freed_encounter_backup",
+		Combatant.Faction.ENEMY,
+		Vector2(28200.0, 9000.0),
+		backup_enemy_state
+	)
+	if ally == null or freed_enemy == null or backup_enemy == null:
+		_check("Freed-reference encounter participants instantiate", false)
+		await _cleanup_encounter_test(null, [ally, freed_enemy, backup_enemy])
+		return
+
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	add_child(encounter)
+	var ally_ai: CombatAI = encounter.register_combatant(ally)
+	var freed_enemy_ai: CombatAI = encounter.register_combatant(freed_enemy)
+	encounter.register_combatant(backup_enemy)
+	var outcome_events: Array[int] = []
+	encounter.encounter_ended.connect(_on_encounter_outcome_recorded.bind(outcome_events))
+	var started: bool = encounter.start_encounter()
+	freed_enemy.free()
+	var tree_exit_removed_reference: bool = ally_ai.select_target() == backup_enemy
+	await get_tree().process_frame
+	_check(
+		"Freed Combatant is safely unregistered and remaining AI reacquires",
+		started
+			and tree_exit_removed_reference
+			and not is_instance_valid(freed_enemy_ai)
+			and encounter.state == CombatEncounter.EncounterState.ACTIVE
+			and backup_enemy.is_alive()
+			and outcome_events.is_empty()
+	)
+
+	encounter.end_encounter()
+	encounter.end_encounter()
+	await get_tree().process_frame
+	_check(
+		"Repeated manual end emits ABORTED once and preserves surviving Combatants",
+		encounter.state == CombatEncounter.EncounterState.ENDED
+			and outcome_events.size() == 1
+			and outcome_events[0] == CombatEncounter.Outcome.ABORTED
+			and is_instance_valid(ally)
+			and is_instance_valid(backup_enemy)
+			and ally.is_inside_tree()
+			and backup_enemy.is_inside_tree()
+	)
+	await _cleanup_encounter_test(encounter, [ally, backup_enemy])
+
+
+func _run_encounter_outcome_test(
+	combatant_id: StringName,
+	test_name: String,
+	expected_outcome: int,
+	defeat_ally: bool,
+	defeat_enemy: bool,
+	abort: bool = false
+) -> void:
+	var ally_state: CharacterStateResource = _create_character_state(
+		StringName("%s_ally_state" % combatant_id),
+		"Outcome Test Ally"
+	)
+	var enemy_state: CharacterStateResource = _create_character_state(
+		StringName("%s_enemy_state" % combatant_id),
+		"Outcome Test Enemy"
+	)
+	var ally: Combatant = _create_encounter_test_combatant(
+		StringName("%s_ally" % combatant_id),
+		Combatant.Faction.ALLY,
+		Vector2(30000.0, 9000.0),
+		ally_state
+	)
+	var enemy: Combatant = _create_encounter_test_combatant(
+		StringName("%s_enemy" % combatant_id),
+		Combatant.Faction.ENEMY,
+		Vector2(30200.0, 9000.0),
+		enemy_state
+	)
+	if ally == null or enemy == null:
+		_check(test_name + " participants instantiate", false)
+		await _cleanup_encounter_test(null, [ally, enemy])
+		return
+
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	add_child(encounter)
+	var ally_ai: CombatAI = encounter.register_combatant(ally)
+	var enemy_ai: CombatAI = encounter.register_combatant(enemy)
+	var outcome_events: Array[int] = []
+	encounter.encounter_ended.connect(_on_encounter_outcome_recorded.bind(outcome_events))
+	var started: bool = encounter.start_encounter()
+	if abort:
+		encounter.end_encounter()
+		encounter.end_encounter()
+	else:
+		if defeat_ally:
+			ally_state.apply_damage(ally_state.current_health)
+		if defeat_enemy:
+			enemy_state.apply_damage(enemy_state.current_health)
+		for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+			await get_tree().physics_frame
+			if not outcome_events.is_empty():
+				break
+
+	encounter.end_encounter()
+	encounter.end_encounter()
+	await get_tree().process_frame
+	_check(
+		test_name,
+		started
+			and encounter.state == CombatEncounter.EncounterState.ENDED
+			and outcome_events.size() == 1
+			and outcome_events[0] == expected_outcome
+	)
+	_check(
+		test_name + " stops AIs without freeing Combatants",
+		not is_instance_valid(ally_ai)
+			and not is_instance_valid(enemy_ai)
+			and encounter.get_ai_for(ally) == null
+			and encounter.get_ai_for(enemy) == null
+			and is_instance_valid(ally)
+			and is_instance_valid(enemy)
+			and ally.is_inside_tree()
+			and enemy.is_inside_tree()
+	)
+	await _cleanup_encounter_test(encounter, [ally, enemy])
+
+
+func _create_encounter_test_combatant(
+	combatant_id: StringName,
+	faction: Combatant.Faction,
+	world_position: Vector2,
+	character_state: CharacterStateResource
+) -> Combatant:
+	var combatant: Combatant = CombatantScene.instantiate() as Combatant
+	if combatant == null:
+		return null
+
+	add_child(combatant)
+	combatant.combatant_id = combatant_id
+	combatant.faction = faction
+	combatant.global_position = world_position
+	combatant.set_character_state(character_state)
+	return combatant
+
+
+func _cleanup_encounter_test(
+	encounter: CombatEncounter,
+	combatants: Array
+) -> void:
+	if is_instance_valid(encounter):
+		encounter.end_encounter()
+		encounter.queue_free()
+	for candidate in combatants:
+		var combatant: Combatant = candidate as Combatant
+		if is_instance_valid(combatant):
+			combatant.queue_free()
+	await get_tree().process_frame
+
+
 func _create_target_test_combatant(
 	combatant_id: StringName,
 	faction: Combatant.Faction,
@@ -1353,6 +1842,10 @@ func _on_multi_combatant_attack_performed(
 		int(attack_counts_by_attacker.get(attacker_id, 0)) + 1
 	)
 	last_attack_target_by_attacker[attacker_id] = target.combatant_id
+
+
+func _on_encounter_outcome_recorded(outcome: int, outcome_events: Array) -> void:
+	outcome_events.append(outcome)
 
 
 func _check(test_name: String, condition: bool) -> void:
