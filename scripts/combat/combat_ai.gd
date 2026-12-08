@@ -12,6 +12,8 @@ var _pursuit_active: bool = false
 var _pursuit_elapsed: float = 0.0
 var _attack_cooldown_remaining: float = 0.0
 var _current_target: Combatant
+var _focused_target: Combatant
+var _has_focused_target: bool = false
 var _last_commanded_destination: Vector2
 var _has_commanded_destination: bool = false
 var _has_issued_movement: bool = false
@@ -31,6 +33,7 @@ func set_controller(combatant: Combatant) -> void:
 
 	if _pursuit_active:
 		_stop_controller_movement()
+	_clear_focused_target_state()
 	_controller = combatant
 	if _pursuit_active:
 		if is_instance_valid(_controller) and _controller.is_alive():
@@ -41,13 +44,59 @@ func set_controller(combatant: Combatant) -> void:
 
 func set_combatants(combatants: Array) -> void:
 	_combatants = combatants.duplicate()
+	if _has_focused_target:
+		if (
+			not is_instance_valid(_focused_target)
+			or not _is_valid_focused_target(_focused_target)
+		):
+			_clear_focused_target_state()
+	if _pursuit_active:
+		_update_pursuit()
+
+
+func set_focused_target(target: Variant) -> bool:
+	if typeof(target) != TYPE_OBJECT or not is_instance_valid(target):
+		return false
+	if not (target is Combatant):
+		return false
+
+	var combatant_target: Combatant = target as Combatant
+	if not _is_valid_focused_target(combatant_target):
+		return false
+	if (
+		_has_focused_target
+		and is_instance_valid(_focused_target)
+		and _focused_target == combatant_target
+	):
+		return true
+
+	_focused_target = combatant_target
+	_has_focused_target = true
+	if _pursuit_active:
+		_update_pursuit()
+	return true
+
+
+func clear_focused_target() -> void:
+	if not _has_focused_target:
+		return
+
+	_clear_focused_target_state()
 	if _pursuit_active:
 		_update_pursuit()
 
 
 func select_target() -> Combatant:
 	if not is_instance_valid(_controller) or not _controller.is_alive():
+		_clear_focused_target_state()
 		return null
+	if _has_focused_target:
+		if (
+			is_instance_valid(_focused_target)
+			and _is_valid_focused_target(_focused_target)
+		):
+			return _focused_target
+		_clear_focused_target_state()
 
 	var nearest_target: Combatant
 	var nearest_distance_squared: float = INF
@@ -113,6 +162,7 @@ func _update_pursuit() -> void:
 	if not _pursuit_active:
 		return
 	if not is_instance_valid(_controller) or not _controller.is_alive():
+		_clear_focused_target_state()
 		stop_pursuit()
 		return
 
@@ -165,3 +215,21 @@ func _stop_controller_movement(force: bool = false) -> void:
 	_current_target = null
 	_has_commanded_destination = false
 	_has_issued_movement = false
+
+
+func _is_valid_focused_target(target: Combatant) -> bool:
+	if not is_instance_valid(_controller) or not _controller.is_alive():
+		return false
+	if not is_instance_valid(target) or not target.is_inside_tree():
+		return false
+	return (
+		target != _controller
+		and target.faction != _controller.faction
+		and target.is_alive()
+		and _combatants.has(target)
+	)
+
+
+func _clear_focused_target_state() -> void:
+	_focused_target = null
+	_has_focused_target = false

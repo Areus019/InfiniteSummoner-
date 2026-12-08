@@ -137,6 +137,7 @@ func _run_tests() -> void:
 	await _run_pursuit_tests()
 	_run_attack_tests()
 	await _run_autonomous_attack_tests()
+	await _run_focused_target_tests()
 	await _run_target_lifecycle_tests()
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
@@ -1125,6 +1126,235 @@ func _run_autonomous_attack_tests() -> void:
 			and _attack_signal_count == attacks_before_dead_controller
 			and dead_controller_target.is_alive()
 	)
+
+
+func _run_focused_target_tests() -> void:
+	var controller: Combatant = _create_target_test_combatant(
+		&"focused_target_controller",
+		Combatant.Faction.ALLY,
+		Vector2(10000.0, 5000.0)
+	)
+	var nearest_target: Combatant = _create_target_test_combatant(
+		&"focused_target_nearest",
+		Combatant.Faction.ENEMY,
+		Vector2(10000.0, 5060.0)
+	)
+	var focused_target: Combatant = _create_target_test_combatant(
+		&"focused_target_designated",
+		Combatant.Faction.ENEMY,
+		Vector2(10120.0, 5000.0)
+	)
+	var same_faction_target: Combatant = _create_target_test_combatant(
+		&"focused_target_friendly",
+		Combatant.Faction.ALLY,
+		Vector2(10000.0, 5200.0)
+	)
+	_check(
+		"Focused-target test Combatants instantiate",
+		controller != null
+			and nearest_target != null
+			and focused_target != null
+			and same_faction_target != null
+	)
+	if (
+		controller == null
+		or nearest_target == null
+		or focused_target == null
+		or same_faction_target == null
+	):
+		return
+
+	controller.attack_range = 48.0
+	controller.attack_damage = 10
+	controller.movement_speed = 240.0
+	var focused_state: CharacterStateResource = _create_character_state(
+		&"focused_target_state",
+		"Focused Target"
+	)
+	focused_target.set_character_state(focused_state)
+
+	var focused_ai: CombatAI = CombatAIResource.new()
+	add_child(focused_ai)
+	focused_ai.set_controller(controller)
+	focused_ai.set_combatants(
+		[controller, nearest_target, focused_target, same_faction_target]
+	)
+	controller.movement_started.connect(_on_movement_started)
+	controller.attack_performed.connect(_on_attack_performed)
+
+	_check(
+		"AI initially selects the nearest opponent",
+		focused_ai.select_target() == nearest_target
+	)
+	_check(
+		"Valid focused target overrides nearest-target selection",
+		focused_ai.set_focused_target(focused_target)
+			and focused_ai.select_target() == focused_target
+	)
+
+	var movement_count_before_focus_pursuit: int = _movement_started_count
+	var attacks_before_focus_pursuit: int = _attack_signal_count
+	focused_ai.start_pursuit()
+	var focused_attack_observed: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if _attack_signal_count > attacks_before_focus_pursuit:
+			focused_attack_observed = true
+			break
+	_check(
+		"AI pursues and attacks its focused target",
+		_movement_started_count == movement_count_before_focus_pursuit + 1
+			and focused_attack_observed
+			and _attack_signal_count == attacks_before_focus_pursuit + 1
+			and _last_attack_target == focused_target
+			and focused_state.current_health
+				== focused_state.max_health - controller.attack_damage
+	)
+
+	focused_target.global_position = controller.global_position + Vector2(1000.0, 0.0)
+	var movement_count_before_clearing_focus: int = _movement_started_count
+	focused_ai.clear_focused_target()
+	_check(
+		"Clearing focus immediately restores nearest-target pursuit",
+		focused_ai.is_pursuing
+			and focused_ai.select_target() == nearest_target
+			and _movement_started_count == movement_count_before_clearing_focus + 1
+	)
+
+	var valid_focus_preserved: bool = focused_ai.set_focused_target(focused_target)
+	var same_faction_rejected: bool = not focused_ai.set_focused_target(
+		same_faction_target
+	)
+	_check(
+		"Same-faction target is rejected without replacing a valid focus",
+		valid_focus_preserved
+			and same_faction_rejected
+			and focused_ai.select_target() == focused_target
+	)
+	focused_ai.clear_focused_target()
+
+	_check(
+		"Living opponent can be focused again",
+		focused_ai.set_focused_target(focused_target)
+			and focused_ai.select_target() == focused_target
+	)
+	focused_target.faction = controller.faction
+	_check(
+		"Focused target that becomes same-faction is cleared",
+		focused_ai.select_target() == nearest_target
+	)
+	focused_target.faction = Combatant.Faction.ENEMY
+	_check(
+		"Restored opponent can be focused again",
+		focused_ai.set_focused_target(focused_target)
+			and focused_ai.select_target() == focused_target
+	)
+	focused_state.apply_damage(focused_state.current_health)
+	_check(
+		"Defeated focused target falls back to autonomous selection",
+		not focused_state.is_alive
+			and focused_ai.select_target() == nearest_target
+	)
+
+	var freed_target: Combatant = _create_target_test_combatant(
+		&"focused_target_freed",
+		Combatant.Faction.ENEMY,
+		Vector2(10200.0, 5000.0)
+	)
+	if freed_target == null:
+		_check("Freed focused target is handled safely", false)
+	else:
+		focused_ai.set_combatants(
+			[controller, nearest_target, same_faction_target, freed_target]
+		)
+		var freed_target_assigned: bool = focused_ai.set_focused_target(freed_target)
+		freed_target.free()
+		var freed_target_assignment_rejected: bool = not focused_ai.set_focused_target(
+			freed_target
+		)
+		_check(
+			"Freed focused target is handled safely",
+			freed_target_assigned
+				and freed_target_assignment_rejected
+				and focused_ai.select_target() == nearest_target
+		)
+
+	focused_ai.stop_pursuit()
+
+	var repeat_controller: Combatant = _create_target_test_combatant(
+		&"focused_repeat_controller",
+		Combatant.Faction.ALLY,
+		Vector2(13000.0, 7000.0)
+	)
+	var repeat_target: Combatant = _create_target_test_combatant(
+		&"focused_repeat_target",
+		Combatant.Faction.ENEMY,
+		Vector2(13400.0, 7000.0)
+	)
+	if repeat_controller == null or repeat_target == null:
+		_check("Repeated focus assignment does not duplicate behavior", false)
+		return
+
+	var repeat_ai: CombatAI = CombatAIResource.new()
+	add_child(repeat_ai)
+	repeat_ai.set_controller(repeat_controller)
+	repeat_ai.set_combatants([repeat_controller, repeat_target])
+	repeat_controller.movement_started.connect(_on_movement_started)
+	var repeat_focus_assigned: bool = repeat_ai.set_focused_target(repeat_target)
+	var movement_count_before_reassign: int = _movement_started_count
+	repeat_ai.start_pursuit()
+	var movement_count_after_start: int = _movement_started_count
+	var repeated_assignment_valid: bool = true
+	for _assignment in range(3):
+		repeated_assignment_valid = (
+			repeated_assignment_valid
+			and repeat_ai.set_focused_target(repeat_target)
+		)
+	_check(
+		"Reassigning the same focus does not duplicate behavior",
+		repeat_focus_assigned
+			and repeat_ai.is_pursuing
+			and repeated_assignment_valid
+			and movement_count_after_start == movement_count_before_reassign + 1
+			and _movement_started_count == movement_count_after_start
+	)
+
+	var dead_controller: Combatant = _create_target_test_combatant(
+		&"focused_dead_controller",
+		Combatant.Faction.ALLY,
+		Vector2(14000.0, 7000.0)
+	)
+	var dead_controller_target: Combatant = _create_target_test_combatant(
+		&"focused_dead_controller_target",
+		Combatant.Faction.ENEMY,
+		Vector2(14200.0, 7000.0)
+	)
+	if dead_controller == null or dead_controller_target == null:
+		_check("Defeated controllers cannot execute focused overrides", false)
+		repeat_ai.stop_pursuit()
+		return
+
+	var dead_controller_state: CharacterStateResource = _create_character_state(
+		&"focused_dead_controller_state",
+		"Focused Dead Controller"
+	)
+	dead_controller_state.apply_damage(dead_controller_state.max_health)
+	dead_controller.set_character_state(dead_controller_state)
+	var dead_controller_ai: CombatAI = CombatAIResource.new()
+	add_child(dead_controller_ai)
+	dead_controller_ai.set_controller(dead_controller)
+	dead_controller_ai.set_combatants([dead_controller, dead_controller_target])
+	var dead_controller_focus_accepted: bool = dead_controller_ai.set_focused_target(
+		dead_controller_target
+	)
+	dead_controller_ai.start_pursuit()
+	_check(
+		"Defeated controllers cannot execute focused overrides",
+		not dead_controller_focus_accepted
+			and not dead_controller_ai.is_pursuing
+			and dead_controller_ai.select_target() == null
+	)
+	repeat_ai.stop_pursuit()
 
 
 func _run_target_lifecycle_tests() -> void:
