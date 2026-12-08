@@ -1,0 +1,17 @@
+[gd_scene format=3 uid="uid://cpnqyen0vw3t2"]
+
+[ext_resource type="Script" uid="uid://cbqyfoafs0f5c" path="res://scripts/combat/combatant.gd" id="1_lw1i0"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_ocggq"]
+radius = 16.0
+
+[node name="Combatant" type="CharacterBody2D" unique_id=887161472]
+script = ExtResource("1_lw1i0")
+
+[node name="Visual" type="Polygon2D" parent="." unique_id=1908826684]
+color = Color(0, 0, 1, 1)
+polygon = PackedVector2Array(0, 16, 16, 0, 0, -16, -16, 0)
+uv = PackedVector2Array(202, -95)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="." unique_id=2069439024]
+shape = SubResource("CircleShape2D_ocggq")
