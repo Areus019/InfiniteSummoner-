@@ -129,6 +129,7 @@ func _run_tests() -> void:
 	)
 
 	_run_target_selection_tests(ally, enemy)
+	await _run_pursuit_tests()
 	_finish()
 
 
@@ -248,6 +249,232 @@ func _run_target_selection_tests(ally: Combatant, enemy: Combatant) -> void:
 	_check(
 		"AI ignores non-Combatant candidate values",
 		ally_ai.select_target() == far_enemy
+	)
+
+
+func _run_pursuit_tests() -> void:
+	var pursuit_controller: Combatant = _create_target_test_combatant(
+		&"pursuit_controller",
+		Combatant.Faction.ALLY,
+		Vector2(1000.0, 1000.0)
+	)
+	var primary_target: Combatant = _create_target_test_combatant(
+		&"pursuit_primary_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1160.0, 1000.0)
+	)
+	var backup_target: Combatant = _create_target_test_combatant(
+		&"pursuit_backup_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1400.0, 1000.0)
+	)
+	var dead_controller: Combatant = _create_target_test_combatant(
+		&"dead_pursuit_controller",
+		Combatant.Faction.ALLY,
+		Vector2(1000.0, 1300.0)
+	)
+	var dead_controller_target: Combatant = _create_target_test_combatant(
+		&"dead_controller_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1200.0, 1300.0)
+	)
+	var stop_controller: Combatant = _create_target_test_combatant(
+		&"stopped_pursuit_controller",
+		Combatant.Faction.ALLY,
+		Vector2(1000.0, 1600.0)
+	)
+	var stop_target: Combatant = _create_target_test_combatant(
+		&"stopped_pursuit_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1300.0, 1600.0)
+	)
+	_check(
+		"Pursuit test Combatants instantiate",
+		pursuit_controller != null
+			and primary_target != null
+			and backup_target != null
+			and dead_controller != null
+			and dead_controller_target != null
+			and stop_controller != null
+			and stop_target != null
+	)
+	if (
+		pursuit_controller == null
+		or primary_target == null
+		or backup_target == null
+		or dead_controller == null
+		or dead_controller_target == null
+		or stop_controller == null
+		or stop_target == null
+	):
+		return
+
+	var primary_state: CharacterStateResource = _create_character_state(
+		&"pursuit_primary_state",
+		"Pursuit Primary"
+	)
+	primary_target.set_character_state(primary_state)
+	var backup_state: CharacterStateResource = _create_character_state(
+		&"pursuit_backup_state",
+		"Pursuit Backup"
+	)
+	backup_target.set_character_state(backup_state)
+
+	var pursuit_ai: CombatAI = CombatAIResource.new()
+	add_child(pursuit_ai)
+	pursuit_ai.set_controller(pursuit_controller)
+	pursuit_ai.set_combatants([pursuit_controller, primary_target, backup_target])
+	pursuit_controller.movement_started.connect(_on_movement_started)
+	pursuit_controller.movement_stopped.connect(_on_movement_stopped)
+
+	var initial_start_count: int = _movement_started_count
+	pursuit_ai.start_pursuit()
+	pursuit_ai.start_pursuit()
+	_check("Autonomous pursuit can start", pursuit_ai.is_pursuing)
+	_check(
+		"Repeated start calls do not duplicate movement",
+		_movement_started_count == initial_start_count + 1
+	)
+
+	var initial_target_distance: float = pursuit_controller.global_position.distance_to(
+		primary_target.global_position
+	)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if (
+			pursuit_controller.global_position.distance_to(primary_target.global_position)
+			< initial_target_distance - 1.0
+		):
+			break
+	_check(
+		"Controller moves toward the selected target",
+		pursuit_controller.global_position.distance_to(primary_target.global_position)
+			< initial_target_distance - 1.0
+	)
+
+	var position_before_target_move: Vector2 = pursuit_controller.global_position
+	var starts_before_target_move: int = _movement_started_count
+	primary_target.global_position = Vector2(1160.0, 1120.0)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if pursuit_controller.global_position.y > position_before_target_move.y + 1.0:
+			break
+	_check(
+		"Pursuit updates toward a target's new position",
+		pursuit_controller.global_position.y > position_before_target_move.y + 1.0
+	)
+	_check(
+		"Target updates do not repeatedly emit movement-started",
+		_movement_started_count == starts_before_target_move
+	)
+
+	var distance_to_backup_before_death: float = pursuit_controller.global_position.distance_to(
+		backup_target.global_position
+	)
+	primary_state.apply_damage(primary_state.max_health)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if (
+			pursuit_controller.global_position.distance_to(backup_target.global_position)
+			< distance_to_backup_before_death - 1.0
+		):
+			break
+	_check(
+		"Pursuit switches to another opponent when the target dies",
+		not primary_state.is_alive
+			and pursuit_controller.global_position.distance_to(backup_target.global_position)
+				< distance_to_backup_before_death - 1.0
+	)
+
+	var stops_before_no_target: int = _movement_stopped_count
+	backup_state.apply_damage(backup_state.max_health)
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if _movement_stopped_count > stops_before_no_target:
+			break
+	_check(
+		"Pursuit stops movement when no valid target remains",
+		_movement_stopped_count == stops_before_no_target + 1
+			and pursuit_controller.velocity == Vector2.ZERO
+	)
+	pursuit_ai.stop_pursuit()
+
+	var dead_controller_state: CharacterStateResource = _create_character_state(
+		&"dead_pursuit_state",
+		"Dead Pursuit Controller"
+	)
+	dead_controller_state.apply_damage(dead_controller_state.max_health)
+	dead_controller.set_character_state(dead_controller_state)
+	var dead_controller_ai: CombatAI = CombatAIResource.new()
+	add_child(dead_controller_ai)
+	dead_controller_ai.set_controller(dead_controller)
+	dead_controller_ai.set_combatants([dead_controller_target])
+	var starts_before_dead_controller: int = _movement_started_count
+	dead_controller_ai.start_pursuit()
+	_check(
+		"Dead controllers cannot start pursuit",
+		not dead_controller_ai.is_pursuing
+			and dead_controller.velocity == Vector2.ZERO
+			and _movement_started_count == starts_before_dead_controller
+	)
+
+	var stop_ai: CombatAI = CombatAIResource.new()
+	add_child(stop_ai)
+	stop_ai.set_controller(stop_controller)
+	stop_ai.set_combatants([stop_target])
+	stop_controller.movement_started.connect(_on_movement_started)
+	stop_controller.movement_stopped.connect(_on_movement_stopped)
+	var starts_before_stop: int = _movement_started_count
+	stop_ai.start_pursuit()
+	stop_ai.start_pursuit()
+	_check(
+		"Explicit pursuit controller starts once",
+		stop_ai.is_pursuing and _movement_started_count == starts_before_stop + 1
+	)
+
+	var stop_position_before_travel: Vector2 = stop_controller.global_position
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if stop_controller.global_position.distance_to(stop_position_before_travel) > 1.0:
+			break
+	var moved_before_explicit_stop: bool = (
+		stop_controller.global_position.distance_to(stop_position_before_travel) > 1.0
+	)
+	var stops_before_explicit_stop: int = _movement_stopped_count
+	stop_ai.stop_pursuit()
+	stop_ai.stop_pursuit()
+	var stopped_position: Vector2 = stop_controller.global_position
+	for _frame in range(3):
+		await get_tree().physics_frame
+	_check(
+		"Stopping pursuit halts autonomous movement",
+		moved_before_explicit_stop
+			and not stop_ai.is_pursuing
+			and stop_controller.velocity == Vector2.ZERO
+			and stop_controller.global_position.distance_to(stopped_position) <= DESTINATION_TOLERANCE
+			and _movement_stopped_count == stops_before_explicit_stop + 1
+	)
+
+	var starts_before_restart: int = _movement_started_count
+	stop_ai.start_pursuit()
+	stop_ai.start_pursuit()
+	_check(
+		"Repeated pursuit restart creates one movement",
+		stop_ai.is_pursuing and _movement_started_count == starts_before_restart + 1
+	)
+	for _frame in range(12):
+		await get_tree().physics_frame
+	_check(
+		"Repeated pursuit starts do not duplicate behavior",
+		_movement_started_count == starts_before_restart + 1
+	)
+	var stops_before_repeated_stop: int = _movement_stopped_count
+	stop_ai.stop_pursuit()
+	stop_ai.stop_pursuit()
+	_check(
+		"Repeated pursuit stops stop movement once",
+		not stop_ai.is_pursuing
+			and _movement_stopped_count == stops_before_repeated_stop + 1
 	)
 
 

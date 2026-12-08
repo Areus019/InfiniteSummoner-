@@ -1,16 +1,45 @@
 extends Node
 class_name CombatAI
 
+const PURSUIT_EVALUATION_INTERVAL: float = 0.1
+const DESTINATION_UPDATE_THRESHOLD: float = 0.5
+
 var _controller: Combatant
 var _combatants: Array = []
+var _pursuit_active: bool = false
+var _pursuit_elapsed: float = 0.0
+var _current_target: Combatant
+var _last_commanded_destination: Vector2
+var _has_commanded_destination: bool = false
+var _has_issued_movement: bool = false
+
+var is_pursuing: bool:
+	get:
+		return _pursuit_active
+
+
+func _init() -> void:
+	set_physics_process(false)
 
 
 func set_controller(combatant: Combatant) -> void:
+	if _controller == combatant:
+		return
+
+	if _pursuit_active:
+		_stop_controller_movement()
 	_controller = combatant
+	if _pursuit_active:
+		if is_instance_valid(_controller) and _controller.is_alive():
+			_update_pursuit()
+		else:
+			stop_pursuit()
 
 
 func set_combatants(combatants: Array) -> void:
 	_combatants = combatants.duplicate()
+	if _pursuit_active:
+		_update_pursuit()
 
 
 func select_target() -> Combatant:
@@ -43,3 +72,72 @@ func select_target() -> Combatant:
 			nearest_distance_squared = distance_squared
 
 	return nearest_target
+
+
+func start_pursuit() -> void:
+	if _pursuit_active:
+		return
+	if not is_instance_valid(_controller) or not _controller.is_alive():
+		return
+
+	_pursuit_active = true
+	_pursuit_elapsed = 0.0
+	set_physics_process(true)
+	_update_pursuit()
+
+
+func stop_pursuit() -> void:
+	_pursuit_active = false
+	_pursuit_elapsed = 0.0
+	set_physics_process(false)
+	_stop_controller_movement()
+
+
+func _physics_process(delta: float) -> void:
+	if not _pursuit_active:
+		return
+
+	_pursuit_elapsed += delta
+	if _pursuit_elapsed < PURSUIT_EVALUATION_INTERVAL:
+		return
+
+	_pursuit_elapsed = 0.0
+	_update_pursuit()
+
+
+func _update_pursuit() -> void:
+	if not _pursuit_active:
+		return
+	if not is_instance_valid(_controller) or not _controller.is_alive():
+		stop_pursuit()
+		return
+
+	var target: Combatant = select_target()
+	if target == null:
+		_stop_controller_movement(true)
+		return
+
+	var target_position: Vector2 = target.global_position
+	var target_changed: bool = (
+		not is_instance_valid(_current_target) or target != _current_target
+	)
+	var destination_changed: bool = (
+		not _has_commanded_destination
+		or target_position.distance_to(_last_commanded_destination)
+			> DESTINATION_UPDATE_THRESHOLD
+	)
+	if target_changed or destination_changed:
+		_controller.move_to(target_position)
+		_current_target = target
+		_last_commanded_destination = target_position
+		_has_commanded_destination = true
+		_has_issued_movement = true
+
+
+func _stop_controller_movement(force: bool = false) -> void:
+	if (force or _has_issued_movement) and is_instance_valid(_controller):
+		_controller.stop_movement()
+
+	_current_target = null
+	_has_commanded_destination = false
+	_has_issued_movement = false
