@@ -5,14 +5,18 @@ const CharacterStateResource = preload("res://scripts/characters/character_state
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
 
+const MAX_MOVEMENT_PHYSICS_FRAMES: int = 120
+const DESTINATION_TOLERANCE: float = 1.0
+
 var _checks_run: int = 0
 var _checks_passed: int = 0
 var _movement_started_count: int = 0
 var _movement_stopped_count: int = 0
+var _destination_reached_count: int = 0
 
 
 func _ready() -> void:
-	_run_tests()
+	await _run_tests()
 
 
 func _run_tests() -> void:
@@ -49,8 +53,10 @@ func _run_tests() -> void:
 
 	ally.movement_started.connect(_on_movement_started)
 	ally.movement_stopped.connect(_on_movement_stopped)
+	ally.destination_reached.connect(_on_destination_reached)
 	enemy.movement_started.connect(_on_movement_started)
 	enemy.movement_stopped.connect(_on_movement_stopped)
+	enemy.destination_reached.connect(_on_destination_reached)
 
 	ally.move_to(Vector2(128.0, 128.0))
 	_check("Ally movement starts", _movement_started_count == 1)
@@ -61,6 +67,65 @@ func _run_tests() -> void:
 	_check("Enemy movement starts", _movement_started_count == 2)
 	enemy.stop_movement()
 	_check("Enemy movement stops", _movement_stopped_count == 2)
+
+	var starting_position: Vector2 = ally.global_position
+	var destination: Vector2 = Vector2(164.0, 128.0)
+	var initial_distance: float = starting_position.distance_to(destination)
+	var stopped_count_before_travel: int = _movement_stopped_count
+	var reached_count_before_travel: int = _destination_reached_count
+	ally.move_to(destination)
+	_check("Living combatant starts travel", _movement_started_count == 3)
+
+	var moved_toward_destination: bool = false
+	var reached_destination: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		var distance_to_destination: float = ally.global_position.distance_to(destination)
+		if (
+			ally.global_position.distance_to(starting_position) > 0.1
+			and distance_to_destination < initial_distance
+		):
+			moved_toward_destination = true
+		if distance_to_destination <= DESTINATION_TOLERANCE:
+			reached_destination = true
+		if _movement_stopped_count > stopped_count_before_travel:
+			break
+
+	_check("Living combatant moves toward the destination", moved_toward_destination)
+	_check("Combatant reaches the destination within tolerance", reached_destination)
+	_check(
+		"Movement stops after reaching the destination",
+		_movement_stopped_count == stopped_count_before_travel + 1
+			and ally.velocity == Vector2.ZERO
+	)
+	_check(
+		"Destination reached signal is emitted",
+		_destination_reached_count == reached_count_before_travel + 1
+	)
+
+	var dead_state: CharacterStateResource = _create_character_state(
+		&"dead_test_character",
+		"Dead Test Character"
+	)
+	dead_state.apply_damage(dead_state.max_health)
+	_check(
+		"Test CharacterState is permanently dead after lethal damage",
+		not dead_state.is_alive and dead_state.permanently_dead
+	)
+	enemy.set_character_state(dead_state)
+	var enemy_position: Vector2 = enemy.global_position
+	var movement_started_before_dead_command: int = _movement_started_count
+	enemy.move_to(enemy_position + Vector2(96.0, 0.0))
+	_check(
+		"Dead combatant does not start movement",
+		_movement_started_count == movement_started_before_dead_command
+	)
+	for _frame in range(2):
+		await get_tree().physics_frame
+	_check(
+		"Dead combatant remains stationary",
+		enemy.global_position == enemy_position and enemy.velocity == Vector2.ZERO
+	)
 
 	_finish()
 
@@ -82,6 +147,10 @@ func _on_movement_started(_destination: Vector2) -> void:
 
 func _on_movement_stopped() -> void:
 	_movement_stopped_count += 1
+
+
+func _on_destination_reached() -> void:
+	_destination_reached_count += 1
 
 
 func _check(test_name: String, condition: bool) -> void:
