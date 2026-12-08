@@ -14,6 +14,9 @@ var _checks_passed: int = 0
 var _movement_started_count: int = 0
 var _movement_stopped_count: int = 0
 var _destination_reached_count: int = 0
+var _attack_signal_count: int = 0
+var _last_attack_target: Combatant
+var _last_attack_damage: int
 
 
 func _ready() -> void:
@@ -130,10 +133,11 @@ func _run_tests() -> void:
 
 	_run_target_selection_tests(ally, enemy)
 	await _run_pursuit_tests()
+	_run_attack_tests()
 	_finish()
 
 
-func _run_target_selection_tests(ally: Combatant, enemy: Combatant) -> void:
+func _run_target_selection_tests(ally: Combatant, _enemy: Combatant) -> void:
 	var same_faction_ally: Combatant = _create_target_test_combatant(
 		&"target_test_ally",
 		Combatant.Faction.ALLY,
@@ -478,6 +482,200 @@ func _run_pursuit_tests() -> void:
 	)
 
 
+func _run_attack_tests() -> void:
+	var attacker: Combatant = _create_target_test_combatant(
+		&"attack_test_attacker",
+		Combatant.Faction.ALLY,
+		Vector2(1000.0, 2200.0)
+	)
+	var valid_target: Combatant = _create_target_test_combatant(
+		&"attack_test_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1020.0, 2200.0)
+	)
+	var same_faction_target: Combatant = _create_target_test_combatant(
+		&"same_faction_attack_target",
+		Combatant.Faction.ALLY,
+		Vector2(1010.0, 2200.0)
+	)
+	var distant_target: Combatant = _create_target_test_combatant(
+		&"distant_attack_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1100.0, 2200.0)
+	)
+	var dead_attacker: Combatant = _create_target_test_combatant(
+		&"dead_attack_attacker",
+		Combatant.Faction.ALLY,
+		Vector2(1000.0, 2400.0)
+	)
+	var dead_target: Combatant = _create_target_test_combatant(
+		&"dead_attack_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1020.0, 2400.0)
+	)
+	var lethal_target: Combatant = _create_target_test_combatant(
+		&"lethal_attack_target",
+		Combatant.Faction.ENEMY,
+		Vector2(1020.0, 2600.0)
+	)
+	_check(
+		"Attack test Combatants instantiate",
+		attacker != null
+			and valid_target != null
+			and same_faction_target != null
+			and distant_target != null
+			and dead_attacker != null
+			and dead_target != null
+			and lethal_target != null
+	)
+	if (
+		attacker == null
+		or valid_target == null
+		or same_faction_target == null
+		or distant_target == null
+		or dead_attacker == null
+		or dead_target == null
+		or lethal_target == null
+	):
+		return
+
+	attacker.attack_range = 32.0
+	attacker.attack_damage = 25
+	var valid_target_state: CharacterStateResource = _create_character_state(
+		&"attack_target_state",
+		"Attack Target"
+	)
+	valid_target.set_character_state(valid_target_state)
+	attacker.attack_performed.connect(_on_attack_performed)
+
+	_check(
+		"Living enemy inside attack range is eligible",
+		attacker.can_attack(valid_target)
+	)
+	var health_before_attack: int = valid_target_state.current_health
+	var signals_before_valid_attack: int = _attack_signal_count
+	var valid_attack_succeeded: bool = attacker.attack(valid_target)
+	_check("Valid attack succeeds", valid_attack_succeeded)
+	_check(
+		"Successful attack applies the configured damage",
+		valid_target_state.current_health == health_before_attack - attacker.attack_damage
+	)
+	_check(
+		"Successful attack emits its signal once with target and damage",
+		_attack_signal_count == signals_before_valid_attack + 1
+			and _last_attack_target == valid_target
+			and _last_attack_damage == attacker.attack_damage
+	)
+
+	var signals_before_rejected_attacks: int = _attack_signal_count
+	_check_attack_rejected(attacker, distant_target, "Enemy outside range is rejected")
+	_check_attack_rejected(attacker, same_faction_target, "Same-faction target is rejected")
+	_check_attack_rejected(attacker, attacker, "Combatant cannot attack itself")
+	_check_attack_rejected(attacker, null, "Null target is rejected")
+
+	var uninitialized_attacker: Combatant = CombatantScene.instantiate() as Combatant
+	if uninitialized_attacker != null:
+		add_child(uninitialized_attacker)
+		uninitialized_attacker.faction = Combatant.Faction.ALLY
+		uninitialized_attacker.global_position = attacker.global_position
+		_check_attack_rejected(
+			uninitialized_attacker,
+			valid_target,
+			"Attacker without CharacterState is rejected"
+		)
+	else:
+		_check("Attacker without CharacterState is rejected", false)
+
+	var dead_attacker_state: CharacterStateResource = _create_character_state(
+		&"dead_attacker_state",
+		"Dead Attacker"
+	)
+	dead_attacker_state.apply_damage(dead_attacker_state.max_health)
+	dead_attacker.set_character_state(dead_attacker_state)
+	dead_attacker.global_position = attacker.global_position
+	_check_attack_rejected(dead_attacker, valid_target, "Dead attacker is rejected")
+
+	var dead_target_state: CharacterStateResource = _create_character_state(
+		&"dead_target_state_for_attack",
+		"Dead Attack Target"
+	)
+	dead_target_state.apply_damage(dead_target_state.max_health)
+	dead_target.set_character_state(dead_target_state)
+	dead_target.global_position = attacker.global_position + Vector2(20.0, 0.0)
+	_check_attack_rejected(attacker, dead_target, "Dead target is rejected")
+
+	var freed_target: Combatant = _create_target_test_combatant(
+		&"freed_attack_target",
+		Combatant.Faction.ENEMY,
+		attacker.global_position + Vector2(10.0, 0.0)
+	)
+	_check("Freed attack target instantiates", freed_target != null)
+	if freed_target != null:
+		freed_target.free()
+		_check_attack_rejected(attacker, freed_target, "Freed target is rejected")
+
+	attacker.attack_damage = 0
+	_check_attack_rejected(attacker, valid_target, "Zero attack damage is rejected")
+	attacker.attack_damage = -1
+	_check_attack_rejected(attacker, valid_target, "Negative attack damage is rejected")
+	attacker.attack_damage = 25
+
+	attacker.attack_range = 0.0
+	_check_attack_rejected(attacker, valid_target, "Zero attack range is rejected")
+	attacker.attack_range = -1.0
+	_check_attack_rejected(attacker, valid_target, "Negative attack range is rejected")
+	attacker.attack_range = 32.0
+
+	_check(
+		"Rejected attacks do not emit the attack signal",
+		_attack_signal_count == signals_before_rejected_attacks
+	)
+
+	var lethal_state: CharacterStateResource = _create_character_state(
+		&"lethal_attack_target_state",
+		"Lethal Attack Target"
+	)
+	lethal_target.set_character_state(lethal_state)
+	lethal_target.global_position = attacker.global_position + Vector2(20.0, 0.0)
+	attacker.attack_damage = lethal_state.current_health
+	_check("Lethal attack succeeds", attacker.attack(lethal_target))
+	_check(
+		"Lethal attack records permanent death through CharacterState",
+		not lethal_state.is_alive
+			and lethal_state.permanently_dead
+			and lethal_state.current_health == 0
+	)
+
+
+func _check_attack_rejected(
+	attacker: Combatant,
+	target: Variant,
+	test_name: String
+) -> void:
+	var target_state: CharacterStateResource
+	var captured_health: int
+	var has_health_snapshot: bool = false
+	if is_instance_valid(target):
+		target_state = target._character_state
+		if is_instance_valid(target_state):
+			captured_health = target_state.current_health
+			has_health_snapshot = true
+
+	var eligible: bool = false
+	var succeeded: bool = false
+	if is_instance_valid(target):
+		eligible = attacker.can_attack(target)
+		succeeded = attacker.attack(target)
+	var health_unchanged: bool = true
+	if has_health_snapshot:
+		health_unchanged = (
+			is_instance_valid(target_state)
+			and target_state.current_health == captured_health
+		)
+
+	_check(test_name, not eligible and not succeeded and health_unchanged)
+
+
 func _create_target_test_combatant(
 	combatant_id: StringName,
 	faction: Combatant.Faction,
@@ -518,6 +716,12 @@ func _on_movement_stopped() -> void:
 
 func _on_destination_reached() -> void:
 	_destination_reached_count += 1
+
+
+func _on_attack_performed(target: Combatant, damage: int) -> void:
+	_attack_signal_count += 1
+	_last_attack_target = target
+	_last_attack_damage = damage
 
 
 func _check(test_name: String, condition: bool) -> void:

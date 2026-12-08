@@ -7,6 +7,7 @@ signal movement_started(destination: Vector2)
 signal movement_stopped
 signal destination_reached
 signal combat_state_changed(alive: bool, permanently_dead: bool)
+signal attack_performed(target: Combatant, damage: int)
 
 enum Faction { ALLY, ENEMY }
 
@@ -39,6 +40,39 @@ func is_alive() -> bool:
 
 func is_defeated() -> bool:
 	return _character_state != null and not _character_state.is_alive
+
+
+func can_attack(target: Combatant) -> bool:
+	if not is_instance_valid(_character_state) or not is_alive():
+		return false
+	if not is_instance_valid(target) or target == self:
+		return false
+	if faction == target.faction or not target.is_alive():
+		return false
+	if attack_range <= 0.0 or attack_damage <= 0:
+		return false
+
+	return global_position.distance_squared_to(target.global_position) <= attack_range * attack_range
+
+
+func attack(target: Combatant) -> bool:
+	if not can_attack(target) or not target.receive_damage(attack_damage):
+		return false
+
+	attack_performed.emit(target, attack_damage)
+	return true
+
+
+func receive_damage(amount: int) -> bool:
+	if (
+		not is_instance_valid(_character_state)
+		or not _character_state.is_alive
+		or amount <= 0
+	):
+		return false
+
+	_character_state.apply_damage(amount)
+	return true
 
 
 func move_to(world_position: Vector2) -> void:
