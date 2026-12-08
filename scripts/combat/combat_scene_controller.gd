@@ -13,6 +13,7 @@ const ENEMY_ID: StringName = &"milestone_28_enemy"
 var _encounter: CombatEncounter
 var _tactical_command_controller: TacticalCommandController
 var _tactical_input_controller: TacticalInputController
+var _tactical_hud: TacticalHUD
 var _allies: Node2D
 var _enemies: Node2D
 var _spawned_combatants: Array[Combatant] = []
@@ -26,17 +27,19 @@ func _ready() -> void:
 	_tactical_input_controller = (
 		get_node_or_null("TacticalInputController") as TacticalInputController
 	)
+	_tactical_hud = get_node_or_null("TacticalHUD") as TacticalHUD
 	_allies = get_node_or_null("Combatants/Allies") as Node2D
 	_enemies = get_node_or_null("Combatants/Enemies") as Node2D
 	if (
 		not is_instance_valid(_encounter)
 		or not is_instance_valid(_tactical_command_controller)
 		or not is_instance_valid(_tactical_input_controller)
+		or not is_instance_valid(_tactical_hud)
 		or not is_instance_valid(_allies)
 		or not is_instance_valid(_enemies)
 	):
 		push_error(
-			"Combat scene is missing its encounter, tactical controllers, or faction containers."
+			"Combat scene is missing its encounter, tactical UI/controllers, or faction containers."
 		)
 		return
 
@@ -47,6 +50,12 @@ func _ready() -> void:
 		_tactical_command_controller
 	):
 		push_error("Combat scene failed to configure the TacticalInputController.")
+		return
+	if not _tactical_hud.configure(
+		_tactical_input_controller,
+		_tactical_command_controller
+	):
+		push_error("Combat scene failed to configure the TacticalHUD.")
 		return
 
 	if not _encounter.encounter_ended.is_connected(_on_encounter_ended):

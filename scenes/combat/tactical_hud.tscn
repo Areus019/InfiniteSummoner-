@@ -1,0 +1,74 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/combat/tactical_hud.gd" id="1_tactical_hud"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_bottom_panel"]
+bg_color = Color(0.055, 0.065, 0.09, 0.94)
+border_width_top = 1
+border_color = Color(0.28, 0.36, 0.48, 1)
+content_margin_left = 12.0
+content_margin_top = 10.0
+content_margin_right = 12.0
+content_margin_bottom = 10.0
+
+[node name="TacticalHUD" type="CanvasLayer"]
+layer = 10
+script = ExtResource("1_tactical_hud")
+
+[node name="HUDRoot" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="BottomPanel" type="PanelContainer" parent="HUDRoot"]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -136.0
+grow_horizontal = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_bottom_panel")
+
+[node name="ContentContainer" type="VBoxContainer" parent="HUDRoot/BottomPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="SelectionRow" type="HBoxContainer" parent="HUDRoot/BottomPanel/ContentContainer"]
+layout_mode = 2
+theme_override_constants/separation = 18
+
+[node name="SelectedAllyLabel" type="Label" parent="HUDRoot/BottomPanel/ContentContainer/SelectionRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Ally: None selected"
+autowrap_mode = 3
+vertical_alignment = 1
+
+[node name="SelectedEnemyLabel" type="Label" parent="HUDRoot/BottomPanel/ContentContainer/SelectionRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Enemy: None selected"
+autowrap_mode = 3
+vertical_alignment = 1
+
+[node name="CommandRow" type="HBoxContainer" parent="HUDRoot/BottomPanel/ContentContainer"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="CommandFeedbackLabel" type="Label" parent="HUDRoot/BottomPanel/ContentContainer/CommandRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Choose an ally and enemy to issue focus."
+autowrap_mode = 3
+vertical_alignment = 1
+
+[node name="ClearFocusButton" type="Button" parent="HUDRoot/BottomPanel/ContentContainer/CommandRow"]
+custom_minimum_size = Vector2(172, 64)
+layout_mode = 2
+text = "Clear Focus"
+disabled = true

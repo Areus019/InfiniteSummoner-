@@ -12,6 +12,7 @@ const TacticalInputControllerResource = preload(
 const CombatEncounterScene: PackedScene = preload(
 	"res://scenes/combat/combat_encounter_scene.tscn"
 )
+const TacticalHUDScene: PackedScene = preload("res://scenes/combat/tactical_hud.tscn")
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
@@ -2186,6 +2187,7 @@ func _run_tactical_input_controller_tests() -> void:
 	var input_controller: TacticalInputController = (
 		TacticalInputControllerResource.new() as TacticalInputController
 	)
+	var tactical_hud: TacticalHUD = TacticalHUDScene.instantiate() as TacticalHUD
 	if (
 		ally_one == null
 		or ally_two == null
@@ -2194,12 +2196,15 @@ func _run_tactical_input_controller_tests() -> void:
 		or not is_instance_valid(encounter)
 		or not is_instance_valid(command_controller)
 		or not is_instance_valid(input_controller)
+		or not is_instance_valid(tactical_hud)
 	):
 		_check("Tactical input test setup instantiates", false)
 		if is_instance_valid(command_controller):
 			command_controller.queue_free()
 		if is_instance_valid(input_controller):
 			input_controller.queue_free()
+		if is_instance_valid(tactical_hud):
+			tactical_hud.queue_free()
 		if is_instance_valid(encounter):
 			encounter.queue_free()
 		await _cleanup_encounter_test(null, [ally_one, ally_two, enemy_one, enemy_two])
@@ -2208,6 +2213,11 @@ func _run_tactical_input_controller_tests() -> void:
 	add_child(encounter)
 	add_child(command_controller)
 	add_child(input_controller)
+	add_child(tactical_hud)
+	ally_one.display_name = "Input Ally One"
+	ally_two.display_name = "Input Ally Two"
+	enemy_one.display_name = "Input Enemy One"
+	enemy_two.display_name = "Input Enemy Two"
 	var ally_one_ai: CombatAI = encounter.register_combatant(ally_one)
 	var ally_two_ai: CombatAI = encounter.register_combatant(ally_two)
 	var enemy_one_ai: CombatAI = encounter.register_combatant(enemy_one)
@@ -2221,6 +2231,7 @@ func _run_tactical_input_controller_tests() -> void:
 		_check("Tactical input participants register", false)
 		input_controller.queue_free()
 		command_controller.queue_free()
+		tactical_hud.queue_free()
 		await _cleanup_encounter_test(
 			encounter,
 			[ally_one, ally_two, enemy_one, enemy_two]
@@ -2231,12 +2242,40 @@ func _run_tactical_input_controller_tests() -> void:
 	var input_controller_assigned: bool = (
 		input_controller.set_tactical_command_controller(command_controller)
 	)
+	var hud_configured: bool = tactical_hud.configure(
+		input_controller,
+		command_controller
+	)
+	var selected_ally_label: Label = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/SelectionRow/SelectedAllyLabel"
+	) as Label
+	var selected_enemy_label: Label = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/SelectionRow/SelectedEnemyLabel"
+	) as Label
+	var command_feedback_label: Label = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/CommandFeedbackLabel"
+	) as Label
+	var clear_focus_button: Button = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearFocusButton"
+	) as Button
 	_check("TacticalInputController instantiates", is_instance_valid(input_controller))
 	_check("Valid tactical command controller can be assigned", input_controller_assigned)
+	_check("TacticalHUD instantiates and configures", hud_configured)
+	_check(
+		"TacticalHUD references the existing controllers",
+		tactical_hud.get_tactical_input_controller() == input_controller
+			and tactical_hud.get_tactical_command_controller() == command_controller
+	)
 	_check(
 		"TacticalInputController initially has no selected Combatants",
 		input_controller.get_selected_ally() == null
 			and input_controller.get_selected_enemy() == null
+	)
+	_check(
+		"HUD starts with placeholder labels and disabled Clear Focus",
+		selected_ally_label.text == "Ally: None selected"
+			and selected_enemy_label.text == "Enemy: None selected"
+			and clear_focus_button.disabled
 	)
 
 	var command_rejections: Array = []
@@ -2283,40 +2322,66 @@ func _run_tactical_input_controller_tests() -> void:
 		"Selected ally indicator becomes visible",
 		input_controller.get_selected_ally() == ally_one
 			and ally_one_indicator.visible
+			and selected_ally_label.text == "Ally: Input Ally One"
+			and not clear_focus_button.disabled
+	)
+	_check(
+		"Selecting an enemy updates its label and reports accepted focus",
+		input_controller.select_enemy(enemy_one)
+			and input_controller.get_selected_enemy() == enemy_one
+			and enemy_one_indicator.visible
+			and selected_enemy_label.text == "Enemy: Input Enemy One"
+			and command_feedback_label.text
+			== "Focus set: Input Ally One -> Input Enemy One."
+			and ally_one_ai.select_target() == enemy_one
 	)
 	_check("Selecting a different valid ally succeeds", input_controller.select_ally(ally_two))
 	_check(
-		"Changing ally selection updates both indicators",
+		"Changing ally updates only the ally label and indicator",
 		not ally_one_indicator.visible
 			and ally_two_indicator.visible
 			and input_controller.get_selected_ally() == ally_two
+			and selected_ally_label.text == "Ally: Input Ally Two"
+			and selected_enemy_label.text == "Enemy: Input Enemy One"
+			and not clear_focus_button.disabled
 	)
 	_check(
 		"Selecting a different ally does not issue a focus command",
 		ally_two_ai.select_target() == enemy_two
 	)
 	_check(
-		"Selecting a valid enemy succeeds and focuses the selected ally",
+		"Selecting a new enemy updates the selected ally's focus and feedback",
+		input_controller.select_enemy(enemy_two)
+			and input_controller.get_selected_enemy() == enemy_two
+			and not enemy_one_indicator.visible
+			and enemy_two_indicator.visible
+			and selected_enemy_label.text == "Enemy: Input Enemy Two"
+			and command_feedback_label.text
+			== "Focus set: Input Ally Two -> Input Enemy Two."
+			and ally_two_ai.select_target() == enemy_two
+	)
+	_check(
+		"Changing the focused enemy again updates the HUD and allied AI",
 		input_controller.select_enemy(enemy_one)
 			and input_controller.get_selected_enemy() == enemy_one
 			and enemy_one_indicator.visible
+			and not enemy_two_indicator.visible
+			and selected_enemy_label.text == "Enemy: Input Enemy One"
+			and command_feedback_label.text
+			== "Focus set: Input Ally Two -> Input Enemy One."
 			and ally_two_ai.select_target() == enemy_one
 	)
+	clear_focus_button.pressed.emit()
 	_check(
-		"Changing selected enemy updates the allied AI focus",
-		input_controller.select_enemy(enemy_two)
-			and not enemy_one_indicator.visible
-			and enemy_two_indicator.visible
-			and ally_two_ai.select_target() == enemy_two
-	)
-	_check(
-		"Clearing selected ally focus preserves both selections",
-		input_controller.clear_selected_ally_focus()
-			and input_controller.get_selected_ally() == ally_two
-			and input_controller.get_selected_enemy() == enemy_two
+		"Clear Focus preserves both selections and displays acceptance",
+		input_controller.get_selected_ally() == ally_two
+			and input_controller.get_selected_enemy() == enemy_one
 			and ally_two_ai.select_target() == enemy_two
 			and ally_two_indicator.visible
-			and enemy_two_indicator.visible
+			and enemy_one_indicator.visible
+			and not enemy_two_indicator.visible
+			and not clear_focus_button.disabled
+			and command_feedback_label.text == "Focus cleared for Input Ally Two."
 	)
 	_check(
 		"Wrong-faction ally selection is rejected without changing selection",
@@ -2326,14 +2391,14 @@ func _run_tactical_input_controller_tests() -> void:
 	_check(
 		"Wrong-faction enemy selection is rejected without changing selection",
 		not input_controller.select_enemy(ally_one)
-			and input_controller.get_selected_enemy() == enemy_two
+			and input_controller.get_selected_enemy() == enemy_one
 	)
 	_check(
 		"Null Combatants are rejected safely",
 		not input_controller.select_ally(null)
 			and not input_controller.select_enemy(null)
 			and input_controller.get_selected_ally() == ally_two
-			and input_controller.get_selected_enemy() == enemy_two
+			and input_controller.get_selected_enemy() == enemy_one
 	)
 
 	var freed_ally: Combatant = _create_target_test_combatant(
@@ -2354,7 +2419,7 @@ func _run_tactical_input_controller_tests() -> void:
 			not input_controller.select_ally(freed_ally)
 				and not input_controller.select_enemy(freed_enemy)
 				and input_controller.get_selected_ally() == ally_two
-				and input_controller.get_selected_enemy() == enemy_two
+					and input_controller.get_selected_enemy() == enemy_one
 		)
 	else:
 		_check("Freed-reference selection participants instantiate", false)
@@ -2372,6 +2437,16 @@ func _run_tactical_input_controller_tests() -> void:
 			and command_rejections.size() == 1
 			and command_rejections[0][0] == ally_two
 			and command_rejections[0][1] == TacticalCommandController.COMMAND_FOCUS_TARGET
+			and command_feedback_label.text.contains("Focus rejected for Input Ally Two")
+			and command_feedback_label.text.contains("encounter inactive")
+	)
+	var rejected_clear: bool = input_controller.clear_selected_ally_focus()
+	_check(
+		"Rejected clear-focus command updates HUD feedback",
+		not rejected_clear
+			and command_rejections.size() == 2
+			and command_feedback_label.text
+			== "Clear focus rejected for Input Ally Two: encounter inactive."
 	)
 
 	enemy_one.receive_damage(enemy_one.current_health)
@@ -2379,6 +2454,7 @@ func _run_tactical_input_controller_tests() -> void:
 		"Defeated selected enemy is deselected and its indicator is hidden",
 		input_controller.get_selected_enemy() == null
 			and not enemy_one_indicator.visible
+			and selected_enemy_label.text == "Enemy: None selected"
 			and not input_controller.select_enemy(enemy_one)
 	)
 	enemy_two.receive_damage(enemy_two.current_health)
@@ -2393,6 +2469,8 @@ func _run_tactical_input_controller_tests() -> void:
 		"Defeated selected ally is deselected and its indicator is hidden",
 		input_controller.get_selected_ally() == null
 			and not ally_two_indicator.visible
+			and selected_ally_label.text == "Ally: None selected"
+			and clear_focus_button.disabled
 			and not input_controller.select_ally(ally_two)
 	)
 	_check(
@@ -2405,6 +2483,8 @@ func _run_tactical_input_controller_tests() -> void:
 		"Tree exit clears selection and frees its visual indicator",
 		input_controller.get_selected_ally() == null
 			and not is_instance_valid(ally_one_indicator)
+			and selected_ally_label.text == "Ally: None selected"
+			and clear_focus_button.disabled
 	)
 	_check(
 		"Selection signals report changes and deselection",
@@ -2423,6 +2503,7 @@ func _run_tactical_input_controller_tests() -> void:
 
 	input_controller.queue_free()
 	command_controller.queue_free()
+	tactical_hud.queue_free()
 	await _cleanup_encounter_test(
 		encounter,
 		[ally_two, enemy_one, enemy_two]
@@ -2445,6 +2526,9 @@ func _run_combat_scene_integration_tests() -> void:
 	var tactical_input_node: Node = scene_instance.get_node_or_null(
 		"TacticalInputController"
 	)
+	var tactical_hud: TacticalHUD = scene_instance.get_node_or_null(
+		"TacticalHUD"
+	) as TacticalHUD
 	var tactical_commands: TacticalCommandController = scene_instance.call(
 		"get_tactical_command_controller"
 	) as TacticalCommandController
@@ -2457,13 +2541,14 @@ func _run_combat_scene_integration_tests() -> void:
 		not is_instance_valid(encounter)
 		or not is_instance_valid(tactical_node)
 		or not is_instance_valid(tactical_input_node)
+		or not is_instance_valid(tactical_hud)
 		or not is_instance_valid(tactical_commands)
 		or not is_instance_valid(tactical_inputs)
 		or not is_instance_valid(allies)
 		or not is_instance_valid(enemies)
 	):
 		_check(
-			"Scene exposes its encounter, tactical controllers, and faction containers",
+			"Scene exposes its encounter, tactical controllers, HUD, and faction containers",
 			false
 		)
 		scene_instance.queue_free()
@@ -2477,6 +2562,26 @@ func _run_combat_scene_integration_tests() -> void:
 	_check(
 		"Scene controller references its TacticalInputController child",
 		tactical_input_node == tactical_inputs
+	)
+	_check(
+		"Scene HUD references the existing tactical controllers",
+		tactical_hud.get_tactical_input_controller() == tactical_inputs
+			and tactical_hud.get_tactical_command_controller() == tactical_commands
+	)
+	var hud_ally_label: Label = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/SelectionRow/SelectedAllyLabel"
+	) as Label
+	var hud_enemy_label: Label = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/SelectionRow/SelectedEnemyLabel"
+	) as Label
+	var hud_clear_focus_button: Button = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearFocusButton"
+	) as Button
+	_check(
+		"Scene HUD is ready with empty-selection placeholders before player selection",
+		hud_ally_label.text == "Ally: None selected"
+			and hud_enemy_label.text == "Enemy: None selected"
+			and hud_clear_focus_button.disabled
 	)
 	_check(
 		"TacticalInputController references the existing command controller",
