@@ -27,6 +27,12 @@ func set_encounter(encounter: Variant) -> bool:
 	return true
 
 
+func get_encounter() -> CombatEncounter:
+	if not is_instance_valid(_encounter):
+		return null
+	return _encounter
+
+
 func issue_focus_target_command(ally: Variant, target: Variant) -> bool:
 	var commanding_ally: Combatant = _get_valid_combatant(ally)
 	var focus_target: Combatant = _get_valid_combatant(target)

@@ -6,6 +6,9 @@ const CombatEncounterResource = preload("res://scripts/combat/combat_encounter.g
 const TacticalCommandControllerResource = preload(
 	"res://scripts/combat/tactical_command_controller.gd"
 )
+const CombatEncounterScene: PackedScene = preload(
+	"res://scenes/combat/combat_encounter_scene.tscn"
+)
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
@@ -145,6 +148,7 @@ func _run_tests() -> void:
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
 	await _run_tactical_command_controller_tests()
+	await _run_combat_scene_integration_tests()
 	await _run_health_feedback_tests()
 	_finish()
 
@@ -2148,6 +2152,125 @@ func _run_tactical_command_controller_tests() -> void:
 			unregistered_enemy
 		]
 	)
+
+
+func _run_combat_scene_integration_tests() -> void:
+	var scene_instance: Node2D = CombatEncounterScene.instantiate() as Node2D
+	_check("Combat encounter scene instantiates", scene_instance != null)
+	if scene_instance == null:
+		return
+
+	add_child(scene_instance)
+	var encounter: CombatEncounter = scene_instance.get_node_or_null(
+		"CombatEncounter"
+	) as CombatEncounter
+	var tactical_node: Node = scene_instance.get_node_or_null(
+		"TacticalCommandController"
+	)
+	var tactical_commands: TacticalCommandController = scene_instance.call(
+		"get_tactical_command_controller"
+	) as TacticalCommandController
+	var allies: Node2D = scene_instance.get_node_or_null("Combatants/Allies") as Node2D
+	var enemies: Node2D = scene_instance.get_node_or_null("Combatants/Enemies") as Node2D
+	if (
+		not is_instance_valid(encounter)
+		or not is_instance_valid(tactical_node)
+		or not is_instance_valid(tactical_commands)
+		or not is_instance_valid(allies)
+		or not is_instance_valid(enemies)
+	):
+		_check("Scene exposes its encounter, command controller, and faction containers", false)
+		scene_instance.queue_free()
+		await get_tree().process_frame
+		return
+
+	_check(
+		"Scene controller references its TacticalCommandController child",
+		tactical_node == tactical_commands
+	)
+	_check(
+		"Tactical command controller references the scene encounter",
+		tactical_commands.get_encounter() == encounter
+	)
+	_check(
+		"Scene controller configures commands before starting the encounter",
+		encounter.state == CombatEncounter.EncounterState.ACTIVE
+			and tactical_commands.get_encounter() == encounter
+	)
+	_check(
+		"Scene hierarchy initially contains one ally and one enemy",
+		allies.get_child_count() == 1 and enemies.get_child_count() == 1
+	)
+	if allies.get_child_count() != 1 or enemies.get_child_count() != 1:
+		scene_instance.queue_free()
+		await get_tree().process_frame
+		return
+
+	var ally: Combatant = allies.get_child(0) as Combatant
+	var enemy: Combatant = enemies.get_child(0) as Combatant
+	var ally_ai: CombatAI = encounter.get_ai_for(ally)
+	var enemy_ai: CombatAI = encounter.get_ai_for(enemy)
+	if (
+		not is_instance_valid(ally)
+		or not is_instance_valid(enemy)
+		or not is_instance_valid(ally_ai)
+		or not is_instance_valid(enemy_ai)
+	):
+		_check("Scene participants are registered with the scene encounter", false)
+		scene_instance.queue_free()
+		await get_tree().process_frame
+		return
+
+	_check(
+		"Autonomous combat starts without tactical commands",
+		encounter.state == CombatEncounter.EncounterState.ACTIVE
+			and ally_ai.is_pursuing
+			and enemy_ai.is_pursuing
+			and ally_ai.select_target() == enemy
+			and enemy_ai.select_target() == ally
+	)
+
+	var nearer_enemy: Combatant = CombatantScene.instantiate() as Combatant
+	if nearer_enemy == null:
+		_check("Scene integration can instantiate a nearer enemy", false)
+		scene_instance.queue_free()
+		await get_tree().process_frame
+		return
+
+	nearer_enemy.combatant_id = &"milestone_2103_test_enemy"
+	nearer_enemy.display_name = "Scene Integration Nearby Enemy"
+	nearer_enemy.faction = Combatant.Faction.ENEMY
+	nearer_enemy.position = ally.position + Vector2(0.0, 80.0)
+	nearer_enemy.attack_damage = 0
+	nearer_enemy.set_character_state(
+		_create_character_state(
+			&"milestone_2103_test_enemy_state",
+			"Scene Integration Nearby Enemy"
+		)
+	)
+	enemies.add_child(nearer_enemy)
+	var nearer_enemy_ai: CombatAI = encounter.register_combatant(nearer_enemy)
+	_check(
+		"Active scene AI acquires a newly registered nearer enemy",
+		is_instance_valid(nearer_enemy_ai)
+			and ally_ai.is_pursuing
+			and ally_ai.select_target() == nearer_enemy
+	)
+
+	_check(
+		"Scene-level focus command succeeds and reaches the allied AI",
+		tactical_commands.issue_focus_target_command(ally, enemy)
+			and encounter.get_ai_for(ally) == ally_ai
+			and ally_ai.select_target() == enemy
+	)
+	_check(
+		"Scene-level clear-focus restores autonomous target selection",
+		tactical_commands.issue_clear_focus_command(ally)
+			and ally_ai.select_target() == nearer_enemy
+	)
+
+	scene_instance.queue_free()
+	await get_tree().process_frame
 
 
 func _run_invalid_encounter_setup_test() -> void:

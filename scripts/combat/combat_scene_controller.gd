@@ -11,6 +11,7 @@ const ALLY_ID: StringName = &"milestone_28_ally"
 const ENEMY_ID: StringName = &"milestone_28_enemy"
 
 var _encounter: CombatEncounter
+var _tactical_command_controller: TacticalCommandController
 var _allies: Node2D
 var _enemies: Node2D
 var _spawned_combatants: Array[Combatant] = []
@@ -18,19 +19,35 @@ var _spawned_combatants: Array[Combatant] = []
 
 func _ready() -> void:
 	_encounter = get_node_or_null("CombatEncounter") as CombatEncounter
+	_tactical_command_controller = (
+		get_node_or_null("TacticalCommandController") as TacticalCommandController
+	)
 	_allies = get_node_or_null("Combatants/Allies") as Node2D
 	_enemies = get_node_or_null("Combatants/Enemies") as Node2D
 	if (
 		not is_instance_valid(_encounter)
+		or not is_instance_valid(_tactical_command_controller)
 		or not is_instance_valid(_allies)
 		or not is_instance_valid(_enemies)
 	):
-		push_error("Combat scene is missing its encounter or faction containers.")
+		push_error(
+			"Combat scene is missing its encounter, tactical command controller, or faction containers."
+		)
+		return
+
+	if not _tactical_command_controller.set_encounter(_encounter):
+		push_error("Combat scene failed to assign the TacticalCommandController encounter.")
 		return
 
 	if not _encounter.encounter_ended.is_connected(_on_encounter_ended):
 		_encounter.encounter_ended.connect(_on_encounter_ended)
 	_start_demo_encounter()
+
+
+func get_tactical_command_controller() -> TacticalCommandController:
+	if not is_instance_valid(_tactical_command_controller):
+		return null
+	return _tactical_command_controller
 
 
 func _start_demo_encounter() -> void:
