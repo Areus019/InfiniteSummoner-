@@ -140,7 +140,236 @@ func _run_tests() -> void:
 	await _run_target_lifecycle_tests()
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
+	await _run_health_feedback_tests()
 	_finish()
+
+
+func _run_health_feedback_tests() -> void:
+	var character_state: CharacterStateResource = _create_character_state(
+		&"health_signal_test",
+		"Health Signal Test"
+	)
+	var state_changes: Array[Vector2i] = []
+	character_state.health_changed.connect(_on_health_change_recorded.bind(state_changes))
+
+	character_state.apply_damage(15)
+	_check(
+		"CharacterState emits health changes after damage",
+		state_changes.size() == 1 and state_changes[0] == Vector2i(85, 100)
+	)
+	character_state.heal(5)
+	_check(
+		"CharacterState emits health changes after healing",
+		state_changes.size() == 2 and state_changes[1] == Vector2i(90, 100)
+	)
+	character_state.max_health = 120
+	_check(
+		"CharacterState emits health changes after maximum health changes",
+		state_changes.size() == 3 and state_changes[2] == Vector2i(90, 120)
+	)
+	character_state.max_health = 120
+	_check(
+		"Unchanged maximum health does not emit a duplicate notification",
+		state_changes.size() == 3
+	)
+	var levels_gained: int = character_state.gain_experience(100)
+	_check(
+		"CharacterState notifies health changes from level progression",
+		levels_gained == 1
+			and state_changes.size() == 4
+			and state_changes[3] == Vector2i(100, 130)
+	)
+	character_state.max_health = 50
+	_check(
+		"Reducing maximum health clamps current health with one notification",
+		state_changes.size() == 5
+			and state_changes[4] == Vector2i(50, 50)
+			and character_state.current_health <= character_state.max_health
+			and character_state.is_alive
+			and not character_state.permanently_dead
+	)
+	character_state.max_health = 50
+	_check(
+		"Reassigning the reduced maximum does not emit a duplicate notification",
+		state_changes.size() == 5
+	)
+	character_state.mark_permanently_dead()
+	character_state.mark_permanently_dead()
+	_check(
+		"Permanent death emits one health notification",
+		state_changes.size() == 6
+			and state_changes[5] == Vector2i(0, 50)
+			and character_state.permanently_dead
+	)
+	character_state.max_health = 60
+	_check(
+		"Maximum-health changes do not revive a permanently dead character",
+		state_changes.size() == 7
+			and state_changes[6] == Vector2i(0, 60)
+			and character_state.current_health == 0
+			and not character_state.is_alive
+			and character_state.permanently_dead
+	)
+	character_state.max_health = 60
+	character_state.mark_permanently_dead()
+	_check(
+		"Repeated maximum and death assignments do not duplicate notifications",
+		state_changes.size() == 7
+	)
+
+	var combatant: Combatant = CombatantScene.instantiate() as Combatant
+	_check("Health feedback Combatant instantiates", combatant != null)
+	if combatant == null:
+		return
+
+	combatant.combatant_id = &"health_feedback_test"
+	combatant.position = Vector2(40000.0, 12000.0)
+	add_child(combatant)
+	var health_bar: ProgressBar = combatant.get_node_or_null("HealthBar") as ProgressBar
+	_check(
+		"Health bar is hidden while CharacterState is missing",
+		is_instance_valid(health_bar) and not health_bar.visible
+	)
+	if not is_instance_valid(health_bar):
+		combatant.queue_free()
+		await get_tree().process_frame
+		return
+
+	var forwarded_changes: Array[Vector2i] = []
+	combatant.health_changed.connect(
+		_on_health_change_recorded.bind(forwarded_changes)
+	)
+	var first_state: CharacterStateResource = _create_character_state(
+		&"health_forwarding_first",
+		"Health Forwarding First"
+	)
+	combatant.set_character_state(first_state)
+	_check(
+		"Combatant forwards initial health assigned after entering the tree",
+		forwarded_changes.size() == 1
+			and forwarded_changes[0] == Vector2i(100, 100)
+			and combatant.current_health == 100
+			and combatant.max_health == 100
+			and health_bar.visible
+			and health_bar.value == 100.0
+	)
+
+	first_state.apply_damage(25)
+	_check(
+		"Combatant forwards damage and updates its health bar",
+		forwarded_changes.size() == 2
+			and forwarded_changes[1] == Vector2i(75, 100)
+			and health_bar.value == 75.0
+	)
+	first_state.heal(5)
+	_check(
+		"Combatant forwards healing and updates its health bar",
+		forwarded_changes.size() == 3
+			and forwarded_changes[2] == Vector2i(80, 100)
+			and health_bar.value == 80.0
+	)
+	first_state.max_health = 120
+	_check(
+		"Combatant forwards maximum-health changes",
+		forwarded_changes.size() == 4
+			and forwarded_changes[3] == Vector2i(80, 120)
+			and combatant.current_health == 80
+			and combatant.max_health == 120
+			and health_bar.max_value == 120.0
+			and health_bar.value == 80.0
+	)
+	first_state.max_health = 50
+	_check(
+		"Combatant forwards maximum-health reductions and clamped health",
+		forwarded_changes.size() == 5
+			and forwarded_changes[4] == Vector2i(50, 50)
+			and combatant.current_health == 50
+			and combatant.max_health == 50
+			and health_bar.max_value == 50.0
+			and health_bar.value == 50.0
+	)
+
+	var replacement_state: CharacterStateResource = _create_character_state(
+		&"health_forwarding_replacement",
+		"Health Forwarding Replacement"
+	)
+	combatant.set_character_state(replacement_state)
+	var replacement_snapshot_forwarded: bool = (
+		forwarded_changes.size() == 6
+		and forwarded_changes[5] == Vector2i(100, 100)
+		and health_bar.value == 100.0
+	)
+	combatant.set_character_state(replacement_state)
+	first_state.apply_damage(10)
+	replacement_state.apply_damage(40)
+	_check(
+		"CharacterState replacement disconnects old state without duplicate connections",
+		replacement_snapshot_forwarded
+			and forwarded_changes.size() == 7
+			and forwarded_changes[6] == Vector2i(60, 100)
+			and health_bar.value == 60.0
+	)
+
+	var visual: Polygon2D = combatant.get_node_or_null("Visual") as Polygon2D
+	var normal_modulate: Color = visual.modulate if is_instance_valid(visual) else Color.WHITE
+	replacement_state.apply_damage(replacement_state.current_health)
+	_check(
+		"Lethal damage immediately updates the health bar",
+		health_bar.value == 0.0
+			and forwarded_changes.size() == 8
+			and forwarded_changes[7] == Vector2i(0, 100)
+	)
+	for _frame in range(3):
+		await get_tree().physics_frame
+		if is_instance_valid(visual) and visual.modulate != normal_modulate:
+			break
+	_check(
+		"Defeated Combatant receives a visual state change",
+		is_instance_valid(visual)
+			and combatant.is_defeated()
+			and visual.modulate != normal_modulate
+	)
+
+	var restored_state: CharacterStateResource = _create_character_state(
+		&"health_forwarding_restored",
+		"Health Forwarding Restored"
+	)
+	combatant.set_character_state(restored_state)
+	_check(
+		"Living state replacement restores normal presentation",
+		combatant.is_alive()
+			and is_instance_valid(visual)
+			and visual.modulate == normal_modulate
+			and health_bar.value == 100.0
+	)
+
+	var preassigned_combatant: Combatant = CombatantScene.instantiate() as Combatant
+	if preassigned_combatant != null:
+		preassigned_combatant.set_character_state(
+			_create_character_state(
+				&"health_feedback_preassigned",
+				"Health Feedback Preassigned"
+			)
+		)
+		preassigned_combatant.position = Vector2(40100.0, 12000.0)
+		add_child(preassigned_combatant)
+	var preassigned_bar: ProgressBar
+	if is_instance_valid(preassigned_combatant):
+		preassigned_bar = (
+			preassigned_combatant.get_node_or_null("HealthBar") as ProgressBar
+		)
+	_check(
+		"Health bar synchronizes state assigned before entering the tree",
+		is_instance_valid(preassigned_bar)
+			and preassigned_bar.visible
+			and preassigned_bar.value == 100.0
+	)
+
+	if is_instance_valid(combatant):
+		combatant.queue_free()
+	if is_instance_valid(preassigned_combatant):
+		preassigned_combatant.queue_free()
+	await get_tree().process_frame
 
 
 func _run_target_selection_tests(ally: Combatant, _enemy: Combatant) -> void:
@@ -1846,6 +2075,14 @@ func _on_multi_combatant_attack_performed(
 
 func _on_encounter_outcome_recorded(outcome: int, outcome_events: Array) -> void:
 	outcome_events.append(outcome)
+
+
+func _on_health_change_recorded(
+	current_health: int,
+	maximum_health: int,
+	recorded_changes: Array[Vector2i]
+) -> void:
+	recorded_changes.append(Vector2i(current_health, maximum_health))
 
 
 func _check(test_name: String, condition: bool) -> void:

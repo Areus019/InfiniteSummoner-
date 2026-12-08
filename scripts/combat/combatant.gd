@@ -8,6 +8,7 @@ signal movement_stopped
 signal destination_reached
 signal combat_state_changed(alive: bool, permanently_dead: bool)
 signal attack_performed(target: Combatant, damage: int)
+signal health_changed(current_health: int, max_health: int)
 
 enum Faction { ALLY, ENEMY }
 
@@ -24,13 +25,30 @@ var _has_move_target: bool = false
 var _observed_alive: bool = false
 var _observed_permanently_dead: bool = false
 
+var current_health: int:
+	get:
+		return _character_state.current_health if is_instance_valid(_character_state) else 0
+
+var max_health: int:
+	get:
+		return _character_state.max_health if is_instance_valid(_character_state) else 0
+
 
 func set_character_state(state: CharacterStateResource) -> void:
-	if state == null:
+	if not is_instance_valid(state):
 		push_error("Combatant requires a CharacterState.")
 		return
 
+	if is_instance_valid(_character_state):
+		if _character_state == state:
+			_sync_character_state()
+			return
+		_disconnect_character_state()
+
 	_character_state = state
+	if not _character_state.health_changed.is_connected(_on_character_state_health_changed):
+		_character_state.health_changed.connect(_on_character_state_health_changed)
+	health_changed.emit(current_health, max_health)
 	_sync_character_state()
 
 
@@ -131,6 +149,21 @@ func _finish_movement() -> void:
 	if was_moving:
 		movement_stopped.emit()
 	destination_reached.emit()
+
+
+func _disconnect_character_state() -> void:
+	if (
+		is_instance_valid(_character_state)
+		and _character_state.health_changed.is_connected(_on_character_state_health_changed)
+	):
+		_character_state.health_changed.disconnect(_on_character_state_health_changed)
+
+
+func _on_character_state_health_changed(
+	updated_current_health: int,
+	updated_max_health: int
+) -> void:
+	health_changed.emit(updated_current_health, updated_max_health)
 
 
 func _sync_character_state() -> void:
