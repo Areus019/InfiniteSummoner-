@@ -12,6 +12,9 @@ const CharacterProgressionResource = preload(
 var _checks_run: int = 0
 var _checks_passed: int = 0
 var _checkpoint_events: Array[Vector3i] = []
+var _legacy_advancement_events: Array[Vector2] = []
+var _source_advancement_events: Array[Dictionary] = []
+var _advancement_event_order: Array[String] = []
 
 
 func _ready() -> void:
@@ -25,6 +28,7 @@ func _run_tests() -> void:
 	_test_speed_changes()
 	_test_checkpoints()
 	_test_offline_progression()
+	_test_source_aware_advancement()
 	await _test_pause_and_combat()
 	await _test_offline_does_not_advance_combat()
 	_finish()
@@ -79,6 +83,15 @@ func _test_non_finite_elapsed_values() -> void:
 	]
 	var active_clock: WorldClockScript = _create_clock()
 	var offline_clock: WorldClockScript = _create_clock()
+	_reset_advancement_observations()
+	active_clock.time_advanced.connect(_on_time_advanced)
+	active_clock.time_advanced_with_source.connect(
+		_on_time_advanced_with_source
+	)
+	offline_clock.time_advanced.connect(_on_time_advanced)
+	offline_clock.time_advanced_with_source.connect(
+		_on_time_advanced_with_source
+	)
 
 	for index in range(invalid_elapsed_values.size()):
 		var elapsed_seconds: float = invalid_elapsed_values[index]
@@ -100,13 +113,32 @@ func _test_non_finite_elapsed_values() -> void:
 				and offline_clock.checkpoint_index == 0
 		)
 
+	var negative_active_result: float = active_clock.advance_real_time(-3600.0)
+	var negative_offline_result: float = offline_clock.apply_offline_progression(
+		-3600.0
+	)
+	_check(
+		"Non-finite and negative elapsed values emit no advancement events",
+		negative_active_result == 0.0
+			and negative_offline_result == 0.0
+			and _legacy_advancement_events.is_empty()
+			and _source_advancement_events.is_empty()
+	)
+
 	var overflow_clock: WorldClockScript = _create_clock()
+	_reset_advancement_observations()
+	overflow_clock.time_advanced.connect(_on_time_advanced)
+	overflow_clock.time_advanced_with_source.connect(
+		_on_time_advanced_with_source
+	)
 	var overflow_result: float = overflow_clock.advance_real_time(1.0e308)
 	_check(
 		"advance_real_time rejects a delta that overflows world-time conversion",
 		overflow_result == 0.0
 			and overflow_clock.game_time_seconds == 0.0
 			and overflow_clock.checkpoint_index == 0
+			and _legacy_advancement_events.is_empty()
+			and _source_advancement_events.is_empty()
 	)
 
 
@@ -262,6 +294,166 @@ func _test_offline_progression() -> void:
 			and fast_clock.checkpoint_index == 2
 			and _checkpoint_events == [Vector3i(1, 1, 6), Vector3i(2, 1, 12)]
 	)
+
+
+func _test_source_aware_advancement() -> void:
+	var clock: WorldClockScript = _create_clock()
+	_reset_advancement_observations()
+	clock.checkpoint_reached.connect(_on_checkpoint_reached)
+	clock.time_advanced.connect(_on_time_advanced)
+	clock.time_advanced_with_source.connect(_on_time_advanced_with_source)
+	clock.set_simulation_speed(2.0)
+
+	var active_advanced: float = clock.advance_real_time(1800.0)
+	var expected_active_order: Array[String] = [
+		"checkpoint",
+		"checkpoint",
+		"legacy",
+		"source"
+	]
+	var active_source_event: Dictionary = {}
+	if not _source_advancement_events.is_empty():
+		active_source_event = _source_advancement_events[0]
+	_check(
+		"Active advancement emits one event with the active simulation source",
+		active_advanced == 43200.0
+			and _source_advancement_events.size() == 1
+			and active_source_event.get("source", -1)
+				== WorldClockScript.AdvancementSource.ACTIVE_SIMULATION
+	)
+	_check(
+		"Active legacy and source-aware events agree and emit once",
+		_legacy_advancement_events.size() == 1
+			and is_equal_approx(
+				_legacy_advancement_events[0].x,
+				float(active_source_event.get("game_time_seconds", -1.0))
+			)
+			and is_equal_approx(
+				_legacy_advancement_events[0].y,
+				float(active_source_event.get("delta_game_seconds", -1.0))
+			)
+			and is_equal_approx(
+				float(active_source_event.get("game_time_seconds", -1.0)),
+				43200.0
+			)
+			and is_equal_approx(
+				float(active_source_event.get("delta_game_seconds", -1.0)),
+				43200.0
+			)
+	)
+	_check(
+		"Multiple active checkpoints are chronological and precede advancement events",
+		_checkpoint_events == [Vector3i(1, 1, 6), Vector3i(2, 1, 12)]
+			and _advancement_event_order == expected_active_order
+	)
+
+	_reset_advancement_observations()
+	clock.set_simulation_speed(4.0)
+	var offline_credited: float = clock.apply_offline_progression(3600.0)
+	var expected_offline_order: Array[String] = [
+		"checkpoint",
+		"checkpoint",
+		"legacy",
+		"source"
+	]
+	var offline_source_event: Dictionary = {}
+	if not _source_advancement_events.is_empty():
+		offline_source_event = _source_advancement_events[0]
+	_check(
+		"Offline advancement emits one event with the offline source at normal speed",
+		offline_credited == 3600.0
+			and _source_advancement_events.size() == 1
+			and offline_source_event.get("source", -1)
+				== WorldClockScript.AdvancementSource.OFFLINE_PROGRESSION
+			and is_equal_approx(
+				float(offline_source_event.get("delta_game_seconds", -1.0)),
+				43200.0
+			)
+	)
+	_check(
+		"Offline legacy and source-aware events agree and emit once",
+		_legacy_advancement_events.size() == 1
+			and is_equal_approx(
+				_legacy_advancement_events[0].x,
+				float(offline_source_event.get("game_time_seconds", -1.0))
+			)
+			and is_equal_approx(
+				_legacy_advancement_events[0].y,
+				float(offline_source_event.get("delta_game_seconds", -1.0))
+			)
+			and is_equal_approx(
+				float(offline_source_event.get("game_time_seconds", -1.0)),
+				86400.0
+			)
+	)
+	_check(
+		"Offline checkpoint notifications precede its aggregate events",
+		_checkpoint_events == [Vector3i(3, 1, 18), Vector3i(4, 2, 0)]
+			and _advancement_event_order == expected_offline_order
+	)
+
+	var capped_clock: WorldClockScript = _create_clock()
+	_reset_advancement_observations()
+	capped_clock.checkpoint_reached.connect(_on_checkpoint_reached)
+	capped_clock.time_advanced.connect(_on_time_advanced)
+	capped_clock.time_advanced_with_source.connect(
+		_on_time_advanced_with_source
+	)
+	var capped_credit: float = capped_clock.apply_offline_progression(
+		72.0 * 60.0 * 60.0
+	)
+	var capped_source_event: Dictionary = {}
+	if not _source_advancement_events.is_empty():
+		capped_source_event = _source_advancement_events[0]
+	_check(
+		"Capped offline source event reports exactly the credited advancement",
+		capped_credit == 48.0 * 60.0 * 60.0
+			and _legacy_advancement_events.size() == 1
+			and _source_advancement_events.size() == 1
+			and is_equal_approx(
+				float(capped_source_event.get("game_time_seconds", -1.0)),
+				2073600.0
+			)
+			and is_equal_approx(
+				float(capped_source_event.get("delta_game_seconds", -1.0)),
+				2073600.0
+			)
+			and is_equal_approx(
+				_legacy_advancement_events[0].x,
+				float(capped_source_event.get("game_time_seconds", -1.0))
+			)
+			and is_equal_approx(
+				_legacy_advancement_events[0].y,
+				float(capped_source_event.get("delta_game_seconds", -1.0))
+			)
+			and capped_source_event.get("source", -1)
+				== WorldClockScript.AdvancementSource.OFFLINE_PROGRESSION
+	)
+	_check(
+		"Capped offline checkpoints remain chronological and precede both events",
+		_checkpoint_events.size() == 96
+			and _are_checkpoints_chronological(_checkpoint_events)
+			and _advancement_event_order.size() == 98
+			and _advancement_event_order[96] == "legacy"
+			and _advancement_event_order[97] == "source"
+	)
+
+	var paused_clock: WorldClockScript = _create_clock()
+	_reset_advancement_observations()
+	paused_clock.time_advanced.connect(_on_time_advanced)
+	paused_clock.time_advanced_with_source.connect(
+		_on_time_advanced_with_source
+	)
+	paused_clock.pause_simulation()
+	var paused_result: float = paused_clock.advance_real_time(60.0)
+	_check(
+		"Paused active advancement emits neither legacy nor source-aware events",
+		paused_result == 0.0
+			and paused_clock.game_time_seconds == 0.0
+			and _legacy_advancement_events.is_empty()
+			and _source_advancement_events.is_empty()
+	)
+	paused_clock.resume_simulation()
 
 
 func _test_pause_and_combat() -> void:
@@ -428,6 +620,34 @@ func _on_checkpoint_reached(
 	hour: int
 ) -> void:
 	_checkpoint_events.append(Vector3i(checkpoint, day, hour))
+	_advancement_event_order.append("checkpoint")
+
+
+func _on_time_advanced(game_time_seconds: float, delta_game_seconds: float) -> void:
+	_legacy_advancement_events.append(
+		Vector2(game_time_seconds, delta_game_seconds)
+	)
+	_advancement_event_order.append("legacy")
+
+
+func _on_time_advanced_with_source(
+	game_time_seconds: float,
+	delta_game_seconds: float,
+	source: int
+) -> void:
+	_source_advancement_events.append({
+		"game_time_seconds": game_time_seconds,
+		"delta_game_seconds": delta_game_seconds,
+		"source": source,
+	})
+	_advancement_event_order.append("source")
+
+
+func _reset_advancement_observations() -> void:
+	_checkpoint_events.clear()
+	_legacy_advancement_events.clear()
+	_source_advancement_events.clear()
+	_advancement_event_order.clear()
 
 
 func _are_checkpoints_chronological(events: Array[Vector3i]) -> bool:

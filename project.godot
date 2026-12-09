@@ -19,6 +19,7 @@ config/icon="res://icon.svg"
 
 WorldClock="*res://scripts/world/world_clock.gd"
 CharacterRoster="*res://scripts/characters/character_roster.gd"
+CharacterActivityScheduler="*res://scripts/characters/character_activity_scheduler.gd"
 
 [display]
 

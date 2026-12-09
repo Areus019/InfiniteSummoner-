@@ -1,7 +1,17 @@
 extends Node
 
+enum AdvancementSource {
+	ACTIVE_SIMULATION,
+	OFFLINE_PROGRESSION
+}
+
 signal checkpoint_reached(checkpoint_index: int, game_day: int, game_hour: int)
 signal time_advanced(game_time_seconds: float, delta_game_seconds: float)
+signal time_advanced_with_source(
+	game_time_seconds: float,
+	delta_game_seconds: float,
+	source: int
+)
 signal simulation_speed_changed(speed: float)
 signal simulation_pause_changed(paused: bool)
 
@@ -10,6 +20,7 @@ const GAME_SECONDS_PER_HOUR: float = 3600.0
 const GAME_SECONDS_PER_DAY: float = 86400.0
 const CHECKPOINT_GAME_SECONDS: float = 6.0 * GAME_SECONDS_PER_HOUR
 const MAX_OFFLINE_REAL_SECONDS: float = 48.0 * 60.0 * 60.0
+const MAX_CHECKPOINTS_PER_ADVANCEMENT: int = 256
 const NORMAL_SIMULATION_SPEED: float = 1.0
 const SUPPORTED_SIMULATION_SPEEDS: Array[float] = [0.5, 1.0, 2.0, 4.0]
 
@@ -76,7 +87,8 @@ func advance_real_time(real_seconds: float) -> float:
 	)
 	if not is_finite(game_delta):
 		return 0.0
-	_advance_game_time(game_delta)
+	if not _advance_game_time(game_delta, AdvancementSource.ACTIVE_SIMULATION):
+		return 0.0
 	return game_delta
 
 
@@ -97,7 +109,14 @@ func apply_offline_progression(elapsed_real_seconds: float) -> float:
 	if credited_real_seconds <= 0.0:
 		return 0.0
 
-	_advance_game_time(credited_real_seconds * GAME_SECONDS_PER_REAL_SECOND)
+	var game_delta: float = (
+		credited_real_seconds * GAME_SECONDS_PER_REAL_SECOND
+	)
+	if not _advance_game_time(
+		game_delta,
+		AdvancementSource.OFFLINE_PROGRESSION
+	):
+		return 0.0
 	return credited_real_seconds
 
 
@@ -124,11 +143,21 @@ func is_simulation_paused() -> bool:
 	return _simulation_paused or (is_inside_tree() and get_tree().paused)
 
 
-func _advance_game_time(game_delta: float) -> void:
-	if game_delta <= 0.0:
-		return
+func _advance_game_time(game_delta: float, source: AdvancementSource) -> bool:
+	if not is_finite(game_delta) or game_delta <= 0.0:
+		return false
 
 	var target_game_time: float = _game_time_seconds + game_delta
+	if not is_finite(target_game_time):
+		return false
+
+	var first_disallowed_checkpoint_time: float = (
+		float(_checkpoint_index)
+		+ float(MAX_CHECKPOINTS_PER_ADVANCEMENT + 1)
+	) * CHECKPOINT_GAME_SECONDS
+	if target_game_time >= first_disallowed_checkpoint_time:
+		return false
+
 	while target_game_time >= float(_checkpoint_index + 1) * CHECKPOINT_GAME_SECONDS:
 		_checkpoint_index += 1
 		_game_time_seconds = float(_checkpoint_index) * CHECKPOINT_GAME_SECONDS
@@ -141,3 +170,5 @@ func _advance_game_time(game_delta: float) -> void:
 
 	_game_time_seconds = target_game_time
 	time_advanced.emit(_game_time_seconds, game_delta)
+	time_advanced_with_source.emit(_game_time_seconds, game_delta, source)
+	return true
