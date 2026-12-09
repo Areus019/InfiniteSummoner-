@@ -9,7 +9,17 @@ signal health_changed(current_health: int, max_health: int)
 
 var definition: CharacterDefinitionResource
 
-var character_id: StringName
+var _character_id: StringName = &""
+var _character_id_locked: bool = false
+var character_id: StringName:
+	get:
+		return _character_id
+	set(value):
+		if _character_id_locked:
+			if value != _character_id:
+				push_warning("Character ID cannot be changed after initialization.")
+			return
+		_character_id = value
 var character_name: String
 var rarity: int
 var level: int
@@ -128,6 +138,7 @@ func _init(
 		_max_mana = base_max_mana + definition.progression.max_mana_growth * levels_above_start
 	_current_mana = _max_mana
 	_is_alive = true
+	_character_id_locked = true
 	is_initialized = true
 
 

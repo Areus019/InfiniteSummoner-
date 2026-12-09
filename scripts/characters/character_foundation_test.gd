@@ -31,6 +31,8 @@ func _run_assertions() -> void:
 		_finish()
 		return
 
+	_run_character_identity_tests()
+
 	var character: CharacterStateResource = CharacterStateResource.new(ExampleDefinition)
 	_check(
 		"Character identity and rarity load from the definition",
@@ -113,6 +115,30 @@ func _run_assertions() -> void:
 	_run_learned_skill_tests()
 	_run_proficiency_independence_test()
 	_finish()
+
+
+func _run_character_identity_tests() -> void:
+	var definition: CharacterDefinitionResource = CharacterDefinitionResource.new()
+	definition.character_id = &"immutable_identity_test"
+	definition.character_name = "Immutable Identity Test"
+	definition.progression = CharacterProgressionResource.new()
+
+	var character: CharacterStateResource = CharacterStateResource.new(definition)
+	var expected_character_id: StringName = definition.character_id
+	_check(
+		"CharacterState receives its ID from CharacterDefinition during initialization",
+		character.is_initialized and character.character_id == expected_character_id
+	)
+	_check(
+		"Initialized CharacterState ID remains readable",
+		character.character_id == &"immutable_identity_test"
+	)
+
+	character.character_id = &"changed_identity_test"
+	_check(
+		"CharacterState rejects ID changes after initialization",
+		character.character_id == expected_character_id
+	)
 
 
 func _run_attribute_generation_tests() -> void:
