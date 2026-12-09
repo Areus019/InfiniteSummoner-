@@ -2,6 +2,7 @@ extends Control
 
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
+const SkillDefinitionResource = preload("res://data/skills/skill_definition.gd")
 const ExampleDefinition: CharacterDefinitionResource = preload(
 	"res://data/characters/foundation_example.tres"
 )
@@ -103,7 +104,173 @@ func _run_assertions() -> void:
 			and proficiency_after_death == dead_character_proficiency
 	)
 
+	_run_skill_definition_tests()
 	_finish()
+
+
+func _run_skill_definition_tests() -> void:
+	var active_skill: SkillDefinitionResource = _create_valid_skill_definition(
+		&"foundation_active_skill",
+		"Active Skill"
+	)
+	active_skill.description = "A directly activated skill."
+	active_skill.category = SkillDefinitionResource.SkillCategory.ACTIVE
+	active_skill.cooldown_duration = 2.5
+	active_skill.resource_type = SkillDefinitionResource.ResourceType.MANA
+	active_skill.resource_cost = 20
+	active_skill.targeting_type = SkillDefinitionResource.TargetingType.ENEMY
+	_check(
+		"Active skill definition stores its static data and validates",
+		active_skill.category == SkillDefinitionResource.SkillCategory.ACTIVE
+			and active_skill.skill_id == &"foundation_active_skill"
+			and active_skill.display_name == "Active Skill"
+			and active_skill.description == "A directly activated skill."
+			and active_skill.cooldown_duration == 2.5
+			and active_skill.resource_type == SkillDefinitionResource.ResourceType.MANA
+			and active_skill.resource_cost == 20
+			and active_skill.targeting_type == SkillDefinitionResource.TargetingType.ENEMY
+			and active_skill.validate_definition().is_empty()
+	)
+
+	var passive_skill: SkillDefinitionResource = _create_valid_skill_definition(
+		&"foundation_passive_skill",
+		"Passive Skill"
+	)
+	passive_skill.category = SkillDefinitionResource.SkillCategory.PASSIVE
+	passive_skill.resource_type = SkillDefinitionResource.ResourceType.NONE
+	passive_skill.targeting_type = SkillDefinitionResource.TargetingType.SELF
+	_check(
+		"Passive skill definition supports no resource cost and self targeting",
+		passive_skill.category == SkillDefinitionResource.SkillCategory.PASSIVE
+			and passive_skill.resource_type == SkillDefinitionResource.ResourceType.NONE
+			and passive_skill.resource_cost == 0
+			and passive_skill.targeting_type == SkillDefinitionResource.TargetingType.SELF
+			and passive_skill.validate_definition().is_empty()
+	)
+
+	var toggle_skill: SkillDefinitionResource = _create_valid_skill_definition(
+		&"foundation_toggle_skill",
+		"Toggle Skill"
+	)
+	toggle_skill.category = SkillDefinitionResource.SkillCategory.TOGGLE
+	toggle_skill.resource_type = SkillDefinitionResource.ResourceType.STAMINA
+	toggle_skill.resource_cost = 5
+	toggle_skill.targeting_type = SkillDefinitionResource.TargetingType.AREA
+	_check(
+		"Toggle skill definition supports stamina and area targeting",
+		toggle_skill.category == SkillDefinitionResource.SkillCategory.TOGGLE
+			and toggle_skill.resource_type == SkillDefinitionResource.ResourceType.STAMINA
+			and toggle_skill.resource_cost == 5
+			and toggle_skill.targeting_type == SkillDefinitionResource.TargetingType.AREA
+			and toggle_skill.validate_definition().is_empty()
+	)
+	active_skill.targeting_type = SkillDefinitionResource.TargetingType.ALLY
+	_check(
+		"Ally targeting type can be assigned",
+		active_skill.targeting_type == SkillDefinitionResource.TargetingType.ALLY
+			and active_skill.validate_definition().is_empty()
+	)
+
+	var invalid_skill: SkillDefinitionResource = _create_valid_skill_definition(
+		&"foundation_invalid_skill",
+		"Invalid Skill"
+	)
+	invalid_skill.skill_id = &""
+	_check(
+		"Empty skill ID is reported by validation",
+		invalid_skill.validate_definition().has("Skill ID must not be empty.")
+	)
+
+	invalid_skill = _create_valid_skill_definition(
+		&"foundation_invalid_name_skill",
+		"Valid Name"
+	)
+	invalid_skill.display_name = "  "
+	_check(
+		"Whitespace-only skill name is reported by validation",
+		invalid_skill.validate_definition().has(
+			"Skill display name must not be empty."
+		)
+	)
+
+	invalid_skill = _create_valid_skill_definition(
+		&"foundation_invalid_cooldown_skill",
+		"Invalid Cooldown"
+	)
+	invalid_skill.cooldown_duration = -0.1
+	_check(
+		"Negative cooldown is reported by validation",
+		invalid_skill.validate_definition().has(
+			"Skill cooldown duration must not be negative."
+		)
+	)
+
+	invalid_skill = _create_valid_skill_definition(
+		&"foundation_invalid_cost_skill",
+		"Invalid Cost"
+	)
+	invalid_skill.resource_cost = -1
+	_check(
+		"Negative resource cost is reported by validation",
+		invalid_skill.validate_definition().has(
+			"Skill resource cost must not be negative."
+		)
+	)
+
+	invalid_skill = _create_valid_skill_definition(
+		&"foundation_invalid_category_skill",
+		"Invalid Category"
+	)
+	invalid_skill.set("category", 99)
+	_check(
+		"Invalid skill category is reported by validation",
+		invalid_skill.validate_definition().has("Skill category is invalid.")
+	)
+
+	invalid_skill = _create_valid_skill_definition(
+		&"foundation_invalid_resource_skill",
+		"Invalid Resource"
+	)
+	invalid_skill.set("resource_type", 99)
+	_check(
+		"Invalid resource type is reported by validation",
+		invalid_skill.validate_definition().has(
+			"Skill resource type is invalid."
+		)
+	)
+
+	invalid_skill = _create_valid_skill_definition(
+		&"foundation_invalid_target_skill",
+		"Invalid Target"
+	)
+	invalid_skill.set("targeting_type", 99)
+	_check(
+		"Invalid targeting type is reported by validation",
+		invalid_skill.validate_definition().has(
+			"Skill targeting type is invalid."
+		)
+	)
+
+	var property_names: PackedStringArray = []
+	for property in active_skill.get_property_list():
+		property_names.append(String(property.name))
+	_check(
+		"Skill definition contains no character-specific runtime state",
+		not property_names.has("current_cooldown")
+			and not property_names.has("cooldown_remaining")
+			and not property_names.has("toggle_active")
+			and not property_names.has("proficiency")
+	)
+
+
+func _create_valid_skill_definition(
+	skill_id: StringName,
+	display_name: String
+) -> SkillDefinitionResource:
+	var skill: SkillDefinitionResource = SkillDefinitionResource.new()
+	skill.skill_id = skill_id
+	skill.display_name = display_name
+	return skill
 
 
 func _check(test_name: String, condition: bool) -> void:
