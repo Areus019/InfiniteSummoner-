@@ -2,6 +2,7 @@ extends Resource
 class_name CharacterDefinition
 
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
+const CharacterStatRangeResource = preload("res://data/characters/character_stat_range_data.gd")
 
 @export var character_id: StringName = &""
 @export var character_name: String = ""
@@ -12,3 +13,4 @@ const CharacterProgressionResource = preload("res://data/characters/character_pr
 @export_range(0, 1000000, 1) var base_defense: int = 5
 @export_range(0, 1000000, 1) var base_speed: int = 5
 @export var progression: CharacterProgressionResource
+@export var stat_ranges: CharacterStatRangeResource

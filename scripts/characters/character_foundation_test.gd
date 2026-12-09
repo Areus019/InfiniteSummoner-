@@ -2,6 +2,8 @@ extends Control
 
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
+const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
+const CharacterStatRangeResource = preload("res://data/characters/character_stat_range_data.gd")
 const SkillDefinitionResource = preload("res://data/skills/skill_definition.gd")
 const ExampleDefinition: CharacterDefinitionResource = preload(
 	"res://data/characters/foundation_example.tres"
@@ -36,6 +38,7 @@ func _run_assertions() -> void:
 			and character.character_name == "Foundation Example"
 			and character.rarity == 3
 			and character.level == 1
+			and character.is_initialized
 	)
 	_check(
 		"Character starts at full health",
@@ -105,7 +108,332 @@ func _run_assertions() -> void:
 	)
 
 	_run_skill_definition_tests()
+	_run_attribute_generation_tests()
+	_run_character_resource_tests()
+	_run_learned_skill_tests()
+	_run_proficiency_independence_test()
 	_finish()
+
+
+func _run_attribute_generation_tests() -> void:
+	var ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	var first_rng := RandomNumberGenerator.new()
+	first_rng.seed = 12345
+	var first_state: CharacterStateResource = _create_test_state(ranges, null, first_rng)
+	var second_rng := RandomNumberGenerator.new()
+	second_rng.seed = 67890
+	var second_state: CharacterStateResource = _create_test_state(ranges, null, second_rng)
+
+	_check(
+		"Generated base attributes stay within their configured ranges",
+		first_state.base_max_health >= ranges.min_health
+			and first_state.base_max_health <= ranges.max_health
+			and first_state.base_attack >= ranges.min_attack
+			and first_state.base_attack <= ranges.max_attack
+			and first_state.base_defense >= ranges.min_defense
+			and first_state.base_defense <= ranges.max_defense
+			and first_state.base_speed >= ranges.min_speed
+			and first_state.base_speed <= ranges.max_speed
+			and first_state.base_max_stamina >= ranges.min_stamina
+			and first_state.base_max_stamina <= ranges.max_stamina
+			and first_state.base_max_mana >= ranges.min_mana
+			and first_state.base_max_mana <= ranges.max_mana
+	)
+
+	var first_attributes: Array[int] = [
+		first_state.base_max_health,
+		first_state.base_attack,
+		first_state.base_defense,
+		first_state.base_speed,
+		first_state.base_max_stamina,
+		first_state.base_max_mana
+	]
+	var attributes_stay_stable: bool = true
+	for _access_index in range(5):
+		var current_attributes: Array[int] = [
+			first_state.base_max_health,
+			first_state.base_attack,
+			first_state.base_defense,
+			first_state.base_speed,
+			first_state.base_max_stamina,
+			first_state.base_max_mana
+		]
+		if current_attributes != first_attributes:
+			attributes_stay_stable = false
+	_check("Generated attributes do not reroll when accessed", attributes_stay_stable)
+
+	_check(
+		"Separate characters can receive different generated attributes",
+		first_state.base_max_health != second_state.base_max_health
+			or first_state.base_attack != second_state.base_attack
+			or first_state.base_defense != second_state.base_defense
+			or first_state.base_speed != second_state.base_speed
+			or first_state.base_max_stamina != second_state.base_max_stamina
+			or first_state.base_max_mana != second_state.base_max_mana
+	)
+
+	var growth_progression: CharacterProgressionResource = CharacterProgressionResource.new()
+	growth_progression.max_health_growth = 2
+	growth_progression.attack_growth = 3
+	growth_progression.defense_growth = 4
+	growth_progression.speed_growth = 5
+	var growth_rng := RandomNumberGenerator.new()
+	growth_rng.seed = 24680
+	var growing_state: CharacterStateResource = _create_test_state(
+		ranges,
+		growth_progression,
+		growth_rng
+	)
+	var gained_levels: int = growing_state.gain_experience(100)
+	_check(
+		"Generated base attributes retain configured level growth",
+		gained_levels == 1
+			and growing_state.max_health == growing_state.base_max_health + 2
+			and growing_state.attack == growing_state.base_attack + 3
+			and growing_state.defense == growing_state.base_defense + 4
+			and growing_state.speed == growing_state.base_speed + 5
+	)
+
+	var invalid_ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	invalid_ranges.min_health = 0
+	invalid_ranges.max_health = 0
+	invalid_ranges.min_attack = -1
+	invalid_ranges.max_mana = -1
+	var range_errors: PackedStringArray = invalid_ranges.validate_ranges()
+	_check(
+		"Invalid ranges reject nonpositive health and negative attribute values",
+		range_errors.has("Health minimum must be at least 1.")
+			and range_errors.has("Attack minimum must be at least 0.")
+			and range_errors.has("Mana maximum must not be lower than its minimum.")
+	)
+
+	var reversed_ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	reversed_ranges.min_stamina = 10
+	reversed_ranges.max_stamina = 5
+	_check(
+		"Invalid ranges reject maximum values below minimum values",
+		reversed_ranges.validate_ranges().has(
+			"Stamina maximum must not be lower than its minimum."
+		)
+	)
+
+	var invalid_definition: CharacterDefinitionResource = CharacterDefinitionResource.new()
+	invalid_definition.progression = CharacterProgressionResource.new()
+	invalid_definition.stat_ranges = reversed_ranges
+	var invalid_state: CharacterStateResource = CharacterStateResource.new(invalid_definition)
+	_check(
+		"Invalid ranges prevent CharacterState initialization",
+		not invalid_state.is_initialized
+			and not invalid_state.is_alive
+			and invalid_state.definition == null
+			and invalid_state.max_health == 0
+	)
+
+
+func _run_character_resource_tests() -> void:
+	var both_ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	both_ranges.min_stamina = 12
+	both_ranges.max_stamina = 12
+	both_ranges.min_mana = 8
+	both_ranges.max_mana = 8
+	var progression: CharacterProgressionResource = CharacterProgressionResource.new()
+	progression.max_stamina_growth = 3
+	progression.max_mana_growth = 2
+	var both_state: CharacterStateResource = _create_test_state(both_ranges, progression)
+	_check(
+		"Stamina and mana initialize to their generated maximum values",
+		both_state.max_stamina == 12
+			and both_state.current_stamina == 12
+			and both_state.max_mana == 8
+			and both_state.current_mana == 8
+	)
+
+	var stamina_only_ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	stamina_only_ranges.min_stamina = 7
+	stamina_only_ranges.max_stamina = 7
+	var stamina_only_state: CharacterStateResource = _create_test_state(stamina_only_ranges)
+	_check(
+		"Stamina-only characters have no usable mana pool",
+		stamina_only_state.max_stamina == 7
+			and stamina_only_state.max_mana == 0
+			and not stamina_only_state.consume_mana(1)
+			and stamina_only_state.current_mana == 0
+	)
+
+	var mana_only_ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	mana_only_ranges.min_mana = 9
+	mana_only_ranges.max_mana = 9
+	var mana_only_state: CharacterStateResource = _create_test_state(mana_only_ranges)
+	_check(
+		"Mana-only characters have no usable stamina pool",
+		mana_only_state.max_mana == 9
+			and mana_only_state.max_stamina == 0
+			and not mana_only_state.consume_stamina(1)
+			and mana_only_state.current_stamina == 0
+	)
+
+	var neither_ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	var neither_state: CharacterStateResource = _create_test_state(neither_ranges)
+	_check(
+		"Characters can have neither stamina nor mana",
+		neither_state.max_stamina == 0
+			and neither_state.current_stamina == 0
+			and neither_state.max_mana == 0
+			and neither_state.current_mana == 0
+	)
+
+	var empty_pool_progression: CharacterProgressionResource = CharacterProgressionResource.new()
+	empty_pool_progression.max_stamina_growth = 4
+	empty_pool_progression.max_mana_growth = 6
+	var empty_pool_state: CharacterStateResource = _create_test_state(
+		neither_ranges,
+		empty_pool_progression
+	)
+	var empty_pool_levels_gained: int = empty_pool_state.gain_experience(1000)
+	_check(
+		"Zero base resources remain unavailable after multiple level-ups",
+		empty_pool_levels_gained > 1
+			and empty_pool_state.base_max_stamina == 0
+			and empty_pool_state.base_max_mana == 0
+			and empty_pool_state.max_stamina == 0
+			and empty_pool_state.current_stamina == 0
+			and empty_pool_state.max_mana == 0
+			and empty_pool_state.current_mana == 0
+			and not empty_pool_state.consume_stamina(1)
+			and not empty_pool_state.consume_mana(1)
+	)
+
+	var stamina_consumed: bool = both_state.consume_stamina(3)
+	var mana_consumed: bool = both_state.consume_mana(2)
+	_check(
+		"Resource consumption succeeds and subtracts the requested amounts",
+		stamina_consumed
+			and both_state.current_stamina == 9
+			and mana_consumed
+			and both_state.current_mana == 6
+	)
+
+	var stamina_before_rejection: int = both_state.current_stamina
+	var mana_before_rejection: int = both_state.current_mana
+	var insufficient_stamina_rejected: bool = not both_state.consume_stamina(10)
+	var insufficient_mana_rejected: bool = not both_state.consume_mana(7)
+	_check(
+		"Insufficient resource consumption is rejected without changing values",
+		insufficient_stamina_rejected
+			and insufficient_mana_rejected
+			and both_state.current_stamina == stamina_before_rejection
+			and both_state.current_mana == mana_before_rejection
+	)
+
+	var invalid_stamina_rejected: bool = (
+		not both_state.consume_stamina(0)
+		and not both_state.consume_stamina(-1)
+	)
+	var invalid_mana_rejected: bool = (
+		not both_state.consume_mana(0)
+		and not both_state.consume_mana(-1)
+	)
+	_check(
+		"Zero and negative resource consumption is rejected without mutation",
+		invalid_stamina_rejected
+			and invalid_mana_rejected
+			and both_state.current_stamina == stamina_before_rejection
+			and both_state.current_mana == mana_before_rejection
+	)
+
+	both_state.gain_experience(100)
+	_check(
+		"Resource growth preserves current values within increased maximums",
+		both_state.max_stamina == 15
+			and both_state.current_stamina == 12
+			and both_state.max_mana == 10
+			and both_state.current_mana == 8
+			and both_state.current_stamina <= both_state.max_stamina
+			and both_state.current_mana <= both_state.max_mana
+	)
+
+
+func _run_learned_skill_tests() -> void:
+	var ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	var first_state: CharacterStateResource = _create_test_state(ranges)
+	var second_state: CharacterStateResource = _create_test_state(ranges)
+
+	var learned: bool = first_state.learn_skill(&"guard")
+	_check(
+		"Characters can learn and query a skill",
+		learned and first_state.has_learned_skill(&"guard")
+	)
+	_check(
+		"Duplicate skill acquisition is rejected",
+		not first_state.learn_skill(&"guard") and first_state.learned_skill_ids.size() == 1
+	)
+	second_state.learn_skill(&"fire_bolt")
+	_check(
+		"Learned skill lists are independent between characters",
+		second_state.has_learned_skill(&"fire_bolt")
+			and not second_state.has_learned_skill(&"guard")
+			and first_state.has_learned_skill(&"guard")
+			and not first_state.has_learned_skill(&"fire_bolt")
+	)
+	_check(
+		"Empty and whitespace-only skill IDs are rejected",
+		not first_state.learn_skill(&"")
+			and not first_state.learn_skill(&"   ")
+			and not first_state.has_learned_skill(&"")
+			and not first_state.has_learned_skill(&"   ")
+	)
+	_check(
+		"Learned skills can be forgotten",
+		first_state.forget_skill(&"guard")
+			and not first_state.has_learned_skill(&"guard")
+			and not first_state.forget_skill(&"guard")
+	)
+
+
+func _run_proficiency_independence_test() -> void:
+	var ranges: CharacterStatRangeResource = _create_test_stat_ranges()
+	var progression: CharacterProgressionResource = CharacterProgressionResource.new()
+	progression.skill_proficiency_per_use = 7
+	var first_state: CharacterStateResource = _create_test_state(ranges, progression)
+	var second_state: CharacterStateResource = _create_test_state(ranges, progression)
+	first_state.learn_skill(&"guard")
+	first_state.record_skill_use(&"guard", 2)
+	second_state.record_skill_use(&"guard", 1)
+
+	_check(
+		"Proficiency uses progression data and remains character-specific",
+		first_state.get_skill_proficiency(&"guard") == 14
+			and second_state.get_skill_proficiency(&"guard") == 7
+			and second_state.learned_skill_ids.is_empty()
+	)
+
+
+func _create_test_stat_ranges() -> CharacterStatRangeResource:
+	var ranges: CharacterStatRangeResource = CharacterStatRangeResource.new()
+	ranges.min_health = 80
+	ranges.max_health = 160
+	ranges.min_attack = 10
+	ranges.max_attack = 30
+	ranges.min_defense = 3
+	ranges.max_defense = 15
+	ranges.min_speed = 4
+	ranges.max_speed = 12
+	return ranges
+
+
+func _create_test_state(
+	ranges: CharacterStatRangeResource,
+	progression: CharacterProgressionResource = null,
+	random_generator: RandomNumberGenerator = null
+) -> CharacterStateResource:
+	if progression == null:
+		progression = CharacterProgressionResource.new()
+	var definition: CharacterDefinitionResource = CharacterDefinitionResource.new()
+	definition.character_id = &"foundation_generated"
+	definition.character_name = "Generated Test Character"
+	definition.progression = progression
+	definition.stat_ranges = ranges
+	return CharacterStateResource.new(definition, random_generator)
 
 
 func _run_skill_definition_tests() -> void:

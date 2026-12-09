@@ -8,6 +8,8 @@ class_name CharacterProgressionData
 @export_range(0, 100000, 1) var attack_growth: int = 2
 @export_range(0, 100000, 1) var defense_growth: int = 1
 @export_range(0, 100000, 1) var speed_growth: int = 1
+@export_range(0, 100000, 1) var max_stamina_growth: int = 0
+@export_range(0, 100000, 1) var max_mana_growth: int = 0
 @export_range(1, 1000, 1) var skill_proficiency_per_use: int = 1
 @export_range(1, 1000000, 1) var max_skill_proficiency: int = 100
 
