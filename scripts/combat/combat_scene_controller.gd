@@ -16,6 +16,7 @@ var _encounter: CombatEncounter
 var _tactical_command_controller: TacticalCommandController
 var _tactical_input_controller: TacticalInputController
 var _tactical_hud: TacticalHUD
+var _encounter_outcome_presentation: EncounterOutcomePresentation
 var _allies: Node2D
 var _enemies: Node2D
 var _spawned_combatants: Array[Combatant] = []
@@ -30,6 +31,9 @@ func _ready() -> void:
 		get_node_or_null("TacticalInputController") as TacticalInputController
 	)
 	_tactical_hud = get_node_or_null("TacticalHUD") as TacticalHUD
+	_encounter_outcome_presentation = get_node_or_null(
+		"EncounterOutcomePresentation"
+	) as EncounterOutcomePresentation
 	_allies = get_node_or_null("Combatants/Allies") as Node2D
 	_enemies = get_node_or_null("Combatants/Enemies") as Node2D
 	if (
@@ -37,6 +41,7 @@ func _ready() -> void:
 		or not is_instance_valid(_tactical_command_controller)
 		or not is_instance_valid(_tactical_input_controller)
 		or not is_instance_valid(_tactical_hud)
+		or not is_instance_valid(_encounter_outcome_presentation)
 		or not is_instance_valid(_allies)
 		or not is_instance_valid(_enemies)
 	):
@@ -59,9 +64,10 @@ func _ready() -> void:
 	):
 		push_error("Combat scene failed to configure the TacticalHUD.")
 		return
+	if not _encounter_outcome_presentation.configure(_encounter):
+		push_error("Combat scene failed to configure the encounter outcome presentation.")
+		return
 
-	if not _encounter.encounter_ended.is_connected(_on_encounter_ended):
-		_encounter.encounter_ended.connect(_on_encounter_ended)
 	_start_demo_encounter()
 
 
@@ -235,17 +241,3 @@ func _cleanup_failed_initialization() -> void:
 				_encounter.unregister_combatant(combatant)
 				combatant.queue_free()
 	_spawned_combatants.clear()
-
-
-func _on_encounter_ended(outcome: int) -> void:
-	match outcome:
-		CombatEncounter.Outcome.ALLY_VICTORY:
-			print("Combat encounter ended: Ally victory.")
-		CombatEncounter.Outcome.ENEMY_VICTORY:
-			print("Combat encounter ended: Enemy victory.")
-		CombatEncounter.Outcome.DRAW:
-			print("Combat encounter ended: Draw.")
-		CombatEncounter.Outcome.ABORTED:
-			print("Combat encounter ended: Aborted.")
-		_:
-			push_error("Combat encounter ended with an unknown outcome: %d." % outcome)

@@ -13,6 +13,9 @@ const CombatEncounterScene: PackedScene = preload(
 	"res://scenes/combat/combat_encounter_scene.tscn"
 )
 const TacticalHUDScene: PackedScene = preload("res://scenes/combat/tactical_hud.tscn")
+const EncounterOutcomePresentationScene: PackedScene = preload(
+	"res://scenes/combat/encounter_outcome_presentation.tscn"
+)
 const CharacterStateResource = preload("res://scripts/characters/character_state.gd")
 const CharacterDefinitionResource = preload("res://data/characters/character_definition.gd")
 const CharacterProgressionResource = preload("res://data/characters/character_progression_data.gd")
@@ -151,6 +154,7 @@ func _run_tests() -> void:
 	await _run_target_lifecycle_tests()
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
+	await _run_encounter_outcome_presentation_tests()
 	await _run_tactical_command_controller_tests()
 	await _run_hold_position_command_tests()
 	await _run_tactical_input_controller_tests()
@@ -1796,6 +1800,93 @@ func _run_combat_encounter_tests() -> void:
 	)
 
 
+func _run_encounter_outcome_presentation_tests() -> void:
+	await _check_encounter_outcome_presentation(
+		CombatEncounter.Outcome.ALLY_VICTORY,
+		"Victory",
+		"Your squad has won the encounter."
+	)
+	await _check_encounter_outcome_presentation(
+		CombatEncounter.Outcome.ENEMY_VICTORY,
+		"Defeat",
+		"Your squad has been defeated."
+	)
+	await _check_encounter_outcome_presentation(
+		CombatEncounter.Outcome.DRAW,
+		"Draw",
+		"Neither side remains standing."
+	)
+	await _check_encounter_outcome_presentation(
+		CombatEncounter.Outcome.ABORTED,
+		"Encounter Aborted",
+		"The encounter has ended."
+	)
+
+
+func _check_encounter_outcome_presentation(
+	outcome: int,
+	expected_title: String,
+	expected_description: String
+) -> void:
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	var presentation: EncounterOutcomePresentation = (
+		EncounterOutcomePresentationScene.instantiate() as EncounterOutcomePresentation
+	)
+	if not is_instance_valid(encounter) or not is_instance_valid(presentation):
+		_check("Encounter outcome presentation test setup instantiates", false)
+		if is_instance_valid(encounter):
+			encounter.free()
+		if is_instance_valid(presentation):
+			presentation.free()
+		return
+
+	add_child(encounter)
+	add_child(presentation)
+	var configured: bool = presentation.configure(encounter)
+	var overlay_blocker: Control = presentation.get_node("OverlayBlocker") as Control
+	var outcome_title: Label = presentation.get_node(
+		"OverlayBlocker/CenterPanel/Content/OutcomeTitle"
+	) as Label
+	var outcome_description: Label = presentation.get_node(
+		"OverlayBlocker/CenterPanel/Content/OutcomeDescription"
+	) as Label
+	_check(
+		"Outcome presentation connects to the configured encounter",
+		configured
+			and presentation.get_encounter() == encounter
+			and encounter.encounter_ended.is_connected(
+				Callable(presentation, "_on_encounter_ended")
+			)
+	)
+	_check(
+		"Outcome overlay starts hidden and blocks input only while shown",
+		not overlay_blocker.visible and overlay_blocker.mouse_filter == Control.MOUSE_FILTER_STOP
+	)
+
+	encounter.encounter_ended.emit(outcome)
+	_check(
+		"Outcome presentation displays %s" % expected_title,
+		overlay_blocker.visible
+			and outcome_title.text == expected_title
+			and outcome_description.text == expected_description
+	)
+	var displayed_title: String = outcome_title.text
+	var repeated_outcome: int = (
+		CombatEncounter.Outcome.ABORTED
+		if outcome != CombatEncounter.Outcome.ABORTED
+		else CombatEncounter.Outcome.ALLY_VICTORY
+	)
+	encounter.encounter_ended.emit(repeated_outcome)
+	_check(
+		"Outcome presentation ignores duplicate end signals",
+		overlay_blocker.visible and outcome_title.text == displayed_title
+	)
+
+	encounter.queue_free()
+	presentation.queue_free()
+	await get_tree().process_frame
+
+
 func _run_tactical_command_controller_tests() -> void:
 	var ally_one: Combatant = _create_target_test_combatant(
 		&"tactical_command_ally_one",
@@ -2141,9 +2232,25 @@ func _run_tactical_command_controller_tests() -> void:
 		accepted_events,
 		rejected_events
 	)
+	_check_hold_command_attempt(
+		"Hold Position rejects an ended encounter",
+		command_controller,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_clear_command_attempt(
+		"Clear Command rejects an ended encounter",
+		command_controller,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
 	_check(
 		"Every command attempt emitted exactly one result signal",
-		accepted_events.size() + rejected_events.size() == 21
+		accepted_events.size() + rejected_events.size() == 23
 	)
 
 	command_controller.queue_free()
@@ -2989,6 +3096,10 @@ func _run_combat_scene_integration_tests() -> void:
 	var tactical_hud: TacticalHUD = scene_instance.get_node_or_null(
 		"TacticalHUD"
 	) as TacticalHUD
+	var outcome_presentation: EncounterOutcomePresentation = (
+		scene_instance.get_node_or_null("EncounterOutcomePresentation")
+		as EncounterOutcomePresentation
+	)
 	var tactical_commands: TacticalCommandController = scene_instance.call(
 		"get_tactical_command_controller"
 	) as TacticalCommandController
@@ -3002,6 +3113,7 @@ func _run_combat_scene_integration_tests() -> void:
 		or not is_instance_valid(tactical_node)
 		or not is_instance_valid(tactical_input_node)
 		or not is_instance_valid(tactical_hud)
+		or not is_instance_valid(outcome_presentation)
 		or not is_instance_valid(tactical_commands)
 		or not is_instance_valid(tactical_inputs)
 		or not is_instance_valid(allies)
@@ -3028,6 +3140,13 @@ func _run_combat_scene_integration_tests() -> void:
 		tactical_hud.get_tactical_input_controller() == tactical_inputs
 			and tactical_hud.get_tactical_command_controller() == tactical_commands
 	)
+	_check(
+		"Scene outcome presentation references the existing encounter",
+		outcome_presentation.get_encounter() == encounter
+			and encounter.encounter_ended.is_connected(
+				Callable(outcome_presentation, "_on_encounter_ended")
+			)
+	)
 	var hud_ally_label: Label = tactical_hud.get_node(
 		"HUDRoot/BottomPanel/ContentContainer/SelectionRow/SelectedAllyLabel"
 	) as Label
@@ -3040,12 +3159,16 @@ func _run_combat_scene_integration_tests() -> void:
 	var hud_clear_command_button: Button = tactical_hud.get_node(
 		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearCommandButton"
 	) as Button
+	var outcome_overlay: Control = outcome_presentation.get_node(
+		"OverlayBlocker"
+	) as Control
 	_check(
 		"Scene HUD is ready with empty-selection placeholders before player selection",
 		hud_ally_label.text == "Ally: None selected"
 			and hud_enemy_label.text == "Enemy: None selected"
 			and hud_hold_position_button.disabled
 			and hud_clear_command_button.disabled
+			and not outcome_overlay.visible
 	)
 	_check(
 		"TacticalInputController references the existing command controller",

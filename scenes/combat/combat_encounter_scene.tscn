@@ -1,10 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://scripts/combat/combat_encounter.gd" id="1_encounter"]
 [ext_resource type="Script" path="res://scripts/combat/combat_scene_controller.gd" id="2_controller"]
 [ext_resource type="Script" path="res://scripts/combat/tactical_command_controller.gd" id="3_tactical_commands"]
 [ext_resource type="Script" path="res://scripts/combat/tactical_input_controller.gd" id="4_tactical_input"]
 [ext_resource type="PackedScene" path="res://scenes/combat/tactical_hud.tscn" id="5_tactical_hud"]
+[ext_resource type="PackedScene" path="res://scenes/combat/encounter_outcome_presentation.tscn" id="6_outcome_presentation"]
 
 [node name="CombatEncounterScene" type="Node2D"]
 script = ExtResource("2_controller")
@@ -19,6 +20,8 @@ script = ExtResource("3_tactical_commands")
 script = ExtResource("4_tactical_input")
 
 [node name="TacticalHUD" parent="." instance=ExtResource("5_tactical_hud")]
+
+[node name="EncounterOutcomePresentation" parent="." instance=ExtResource("6_outcome_presentation")]
 
 [node name="Combatants" type="Node2D" parent="."]
 
