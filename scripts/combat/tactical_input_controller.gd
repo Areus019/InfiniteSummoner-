@@ -122,24 +122,56 @@ func select_enemy(combatant: Variant) -> bool:
 	return _tactical_command_controller.issue_focus_target_command(ally, enemy)
 
 
+func hold_selected_ally_position() -> bool:
+	var ally: Combatant = _get_selected_ally_for_command(
+		TacticalCommandController.COMMAND_HOLD_POSITION
+	)
+	if not is_instance_valid(ally):
+		return false
+
+	return _tactical_command_controller.issue_hold_position_command(ally)
+
+
+func clear_selected_ally_command() -> bool:
+	var ally: Combatant = _get_selected_ally_for_command(
+		TacticalCommandController.COMMAND_CLEAR_COMMAND
+	)
+	if not is_instance_valid(ally):
+		return false
+
+	return _tactical_command_controller.issue_clear_command(ally)
+
+
 func clear_selected_ally_focus() -> bool:
+	var ally: Combatant = _get_selected_ally_for_command(
+		TacticalCommandController.COMMAND_CLEAR_FOCUS
+	)
+	if not is_instance_valid(ally):
+		return false
+
+	return _tactical_command_controller.issue_clear_focus_command(ally)
+
+
+func _get_selected_ally_for_command(
+	command_type: StringName
+) -> Combatant:
 	var ally: Combatant = get_selected_ally()
 	if ally == null:
 		_emit_command_rejected(
 			null,
-			TacticalCommandController.COMMAND_CLEAR_FOCUS,
+			command_type,
 			&"no_selected_ally"
 		)
-		return false
+		return null
 	if not is_instance_valid(_tactical_command_controller):
 		_emit_command_rejected(
 			ally,
-			TacticalCommandController.COMMAND_CLEAR_FOCUS,
+			command_type,
 			&"command_controller_unavailable"
 		)
-		return false
+		return null
 
-	return _tactical_command_controller.issue_clear_focus_command(ally)
+	return ally
 
 
 func get_selected_ally() -> Combatant:

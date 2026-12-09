@@ -152,6 +152,7 @@ func _run_tests() -> void:
 	await _run_multi_combatant_engagement_tests()
 	await _run_combat_encounter_tests()
 	await _run_tactical_command_controller_tests()
+	await _run_hold_position_command_tests()
 	await _run_tactical_input_controller_tests()
 	await _run_combat_scene_integration_tests()
 	await _run_health_feedback_tests()
@@ -2159,6 +2160,429 @@ func _run_tactical_command_controller_tests() -> void:
 	)
 
 
+func _run_hold_position_command_tests() -> void:
+	var ally_one: Combatant = _create_target_test_combatant(
+		&"hold_position_ally_one",
+		Combatant.Faction.ALLY,
+		Vector2(40000.0, 12000.0)
+	)
+	var ally_two: Combatant = _create_target_test_combatant(
+		&"hold_position_ally_two",
+		Combatant.Faction.ALLY,
+		Vector2(44000.0, 12000.0)
+	)
+	var defeated_ally: Combatant = _create_target_test_combatant(
+		&"hold_position_defeated_ally",
+		Combatant.Faction.ALLY,
+		Vector2(42000.0, 14000.0)
+	)
+	var removed_ally: Combatant = _create_target_test_combatant(
+		&"hold_position_removed_ally",
+		Combatant.Faction.ALLY,
+		Vector2(42500.0, 14000.0)
+	)
+	var unregistered_ally: Combatant = _create_target_test_combatant(
+		&"hold_position_unregistered_ally",
+		Combatant.Faction.ALLY,
+		Vector2(43000.0, 14000.0)
+	)
+	var enemy_one: Combatant = _create_target_test_combatant(
+		&"hold_position_enemy_one",
+		Combatant.Faction.ENEMY,
+		Vector2(40400.0, 12000.0)
+	)
+	var enemy_two: Combatant = _create_target_test_combatant(
+		&"hold_position_enemy_two",
+		Combatant.Faction.ENEMY,
+		Vector2(44400.0, 12000.0)
+	)
+	var encounter: CombatEncounter = CombatEncounterResource.new()
+	var command_controller: TacticalCommandController = (
+		TacticalCommandControllerResource.new() as TacticalCommandController
+	)
+	var participants: Array = [
+		ally_one,
+		ally_two,
+		defeated_ally,
+		removed_ally,
+		unregistered_ally,
+		enemy_one,
+		enemy_two
+	]
+	if (
+		ally_one == null
+		or ally_two == null
+		or defeated_ally == null
+		or removed_ally == null
+		or unregistered_ally == null
+		or enemy_one == null
+		or enemy_two == null
+		or not is_instance_valid(encounter)
+		or not is_instance_valid(command_controller)
+	):
+		_check("Hold Position test setup instantiates", false)
+		if is_instance_valid(command_controller):
+			command_controller.queue_free()
+		if is_instance_valid(encounter):
+			encounter.queue_free()
+		await _cleanup_encounter_test(null, participants)
+		return
+
+	add_child(encounter)
+	add_child(command_controller)
+	var accepted_events: Array = []
+	var rejected_events: Array = []
+	command_controller.command_accepted.connect(
+		_on_tactical_command_accepted.bind(accepted_events)
+	)
+	command_controller.command_rejected.connect(
+		_on_tactical_command_rejected.bind(rejected_events)
+	)
+	var allied_units: Array[Combatant] = [
+		ally_one,
+		ally_two,
+		defeated_ally,
+		removed_ally
+	]
+	var enemy_units: Array[Combatant] = [enemy_one, enemy_two]
+	for ally in allied_units:
+		ally.movement_speed = 60.0
+		ally.attack_range = 48.0
+		ally.attack_damage = 10
+	for enemy in enemy_units:
+		enemy.movement_speed = 180.0
+		enemy.attack_range = 48.0
+		enemy.attack_damage = 0
+
+	var encounter_registered: bool = command_controller.set_encounter(encounter)
+	var ally_one_ai: CombatAI = encounter.register_combatant(ally_one)
+	var ally_two_ai: CombatAI = encounter.register_combatant(ally_two)
+	var defeated_ally_ai: CombatAI = encounter.register_combatant(defeated_ally)
+	var removed_ally_ai: CombatAI = encounter.register_combatant(removed_ally)
+	var enemy_one_ai: CombatAI = encounter.register_combatant(enemy_one)
+	var enemy_two_ai: CombatAI = encounter.register_combatant(enemy_two)
+	if (
+		not encounter_registered
+		or not is_instance_valid(ally_one_ai)
+		or not is_instance_valid(ally_two_ai)
+		or not is_instance_valid(defeated_ally_ai)
+		or not is_instance_valid(removed_ally_ai)
+		or not is_instance_valid(enemy_one_ai)
+		or not is_instance_valid(enemy_two_ai)
+	):
+		_check("Hold Position test participants register", false)
+		command_controller.queue_free()
+		await _cleanup_encounter_test(encounter, participants)
+		return
+
+	_check_hold_command_attempt(
+		"Hold Position rejects an encounter that has not started",
+		command_controller,
+		ally_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	ally_one.movement_started.connect(_on_movement_started)
+	ally_two.movement_started.connect(_on_movement_started)
+	var movement_starts_before_encounter: int = _movement_started_count
+	var encounter_started: bool = encounter.start_encounter()
+	_check("Hold Position test encounter starts", encounter_started)
+	enemy_one_ai.stop_pursuit()
+	enemy_two_ai.stop_pursuit()
+	_check(
+		"Both allies begin autonomous pursuit before tactical commands",
+		encounter_started
+			and ally_one_ai.is_pursuing
+			and ally_two_ai.is_pursuing
+			and _movement_started_count == movement_starts_before_encounter + 2
+	)
+
+	var removed_from_encounter: bool = (
+		encounter.get_ai_for(removed_ally) == removed_ally_ai
+	)
+	encounter.unregister_combatant(removed_ally)
+	defeated_ally.receive_damage(defeated_ally.current_health)
+	_check(
+		"Removed and defeated allies are set up for command rejection",
+		removed_from_encounter
+			and encounter.get_ai_for(removed_ally) == null
+			and not defeated_ally.is_alive()
+	)
+
+	_check_hold_command_attempt(
+		"Hold Position succeeds for a registered living ally",
+		command_controller,
+		ally_one,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	var ally_one_hold_position: Vector2 = ally_one.global_position
+	_check(
+		"Hold Position immediately stops the ally's pursuit",
+		ally_one_ai.is_holding_position and ally_one.velocity == Vector2.ZERO
+	)
+	var ally_two_position_before_hold_wait: Vector2 = ally_two.global_position
+	for _frame in range(12):
+		await get_tree().physics_frame
+	_check(
+		"Held ally stays in place while another ally continues pursuing",
+		ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+			and ally_two.global_position.distance_to(ally_two_position_before_hold_wait) > 0.1
+			and not ally_two_ai.is_holding_position
+	)
+	_check(
+		"Hold Position acceptance identifies the ally and command",
+		accepted_events.size() == 1
+			and accepted_events[0][0] == ally_one
+			and accepted_events[0][1] == TacticalCommandController.COMMAND_HOLD_POSITION
+			and accepted_events[0][2] == null
+	)
+
+	var enemy_health_before_entering_range: int = enemy_one.current_health
+	enemy_one.global_position = ally_one_hold_position + Vector2(24.0, 0.0)
+	var held_ally_attack_observed: bool = false
+	for _frame in range(MAX_MOVEMENT_PHYSICS_FRAMES):
+		await get_tree().physics_frame
+		if enemy_one.current_health < enemy_health_before_entering_range:
+			held_ally_attack_observed = true
+			break
+	_check(
+		"Held ally attacks an enemy that enters attack range",
+		held_ally_attack_observed
+			and enemy_one.current_health
+				== enemy_health_before_entering_range - ally_one.attack_damage
+			and ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+	)
+
+	enemy_one.global_position = ally_one_hold_position + Vector2(200.0, 0.0)
+	var enemy_health_after_leaving_range: int = enemy_one.current_health
+	for _frame in range(24):
+		await get_tree().physics_frame
+	_check(
+		"Held ally does not pursue an enemy outside attack range",
+		ally_one_ai.is_holding_position
+			and ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+			and enemy_one.current_health == enemy_health_after_leaving_range
+	)
+
+	var ally_two_hold_position: Vector2 = ally_two.global_position
+	_check_hold_command_attempt(
+		"Second ally can hold position independently",
+		command_controller,
+		ally_two,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	for _frame in range(12):
+		await get_tree().physics_frame
+	_check(
+		"Multiple allies hold position across repeated AI updates",
+		ally_one_ai.is_holding_position
+			and ally_two_ai.is_holding_position
+			and ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+			and ally_two.global_position.distance_to(ally_two_hold_position) <= 0.1
+	)
+
+	var freed_ally: Combatant = _create_target_test_combatant(
+		&"hold_position_freed_ally",
+		Combatant.Faction.ALLY,
+		Vector2(43500.0, 14000.0)
+	)
+	if is_instance_valid(freed_ally):
+		freed_ally.free()
+		_check_hold_command_attempt(
+			"Hold Position rejects a freed Combatant reference",
+			command_controller,
+			freed_ally,
+			false,
+			accepted_events,
+			rejected_events
+		)
+	else:
+		_check("Freed Hold Position test ally instantiates", false)
+	_check_hold_command_attempt(
+		"Hold Position rejects a null Combatant",
+		command_controller,
+		null,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_hold_command_attempt(
+		"Hold Position rejects an unregistered ally",
+		command_controller,
+		unregistered_ally,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_hold_command_attempt(
+		"Hold Position rejects a defeated ally",
+		command_controller,
+		defeated_ally,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_hold_command_attempt(
+		"Hold Position rejects an unregistered Combatant removed from encounter",
+		command_controller,
+		removed_ally,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_hold_command_attempt(
+		"Hold Position rejects an enemy Combatant",
+		command_controller,
+		enemy_one,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Rejected commands do not change another ally's held position",
+		ally_one_ai.is_holding_position
+			and ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+	)
+	_check_clear_command_attempt(
+		"Clear Command rejects a defeated ally",
+		command_controller,
+		defeated_ally,
+		false,
+		accepted_events,
+		rejected_events
+	)
+	_check_clear_command_attempt(
+		"Clear Command rejects an ally removed from encounter",
+		command_controller,
+		removed_ally,
+		false,
+		accepted_events,
+		rejected_events
+	)
+
+	_check(
+		"Hold Position commands are accepted independently for each ally",
+		accepted_events.size() == 2
+			and accepted_events[1][0] == ally_two
+			and accepted_events[1][1] == TacticalCommandController.COMMAND_HOLD_POSITION
+	)
+	_check(
+		"Focus Target overwrites Hold Position for only the commanded ally",
+		command_controller.issue_focus_target_command(ally_two, enemy_one)
+			and not ally_two_ai.is_holding_position
+			and ally_two_ai.select_target() == enemy_one
+			and ally_one_ai.is_holding_position
+	)
+	var ally_two_position_before_focus_pursuit: Vector2 = ally_two.global_position
+	var ally_two_distance_to_focus: float = ally_two.global_position.distance_to(
+		enemy_one.global_position
+	)
+	var focus_pursuit_observed: bool = false
+	for _frame in range(12):
+		await get_tree().physics_frame
+		if (
+			ally_two.global_position.distance_to(enemy_one.global_position)
+			< ally_two_distance_to_focus - 0.1
+		):
+			focus_pursuit_observed = true
+			break
+	_check(
+		"Focus Target restores pursuit without moving another held ally",
+		focus_pursuit_observed
+			and ally_two.global_position.distance_to(
+				ally_two_position_before_focus_pursuit
+			) > 0.1
+			and ally_one_ai.is_holding_position
+			and ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+	)
+
+	_check_clear_command_attempt(
+		"Clear Command succeeds while Focus Target is active",
+		command_controller,
+		ally_two,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Clear Command acceptance identifies its ally with no target",
+		accepted_events.size() == 4
+			and accepted_events[3][0] == ally_two
+			and accepted_events[3][1] == TacticalCommandController.COMMAND_CLEAR_COMMAND
+			and accepted_events[3][2] == null
+	)
+	var ally_two_distance_to_autonomous_target: float = ally_two.global_position.distance_to(
+		enemy_two.global_position
+	)
+	_check(
+		"Clear Command restores autonomous target selection and pursuit",
+		not ally_two_ai.is_holding_position
+			and ally_two_ai.select_target() == enemy_two
+			and ally_two_ai.is_pursuing
+	)
+	var autonomous_pursuit_observed: bool = false
+	for _frame in range(12):
+		await get_tree().physics_frame
+		if (
+			ally_two.global_position.distance_to(enemy_two.global_position)
+			< ally_two_distance_to_autonomous_target - 0.1
+		):
+			autonomous_pursuit_observed = true
+			break
+	_check(
+		"Cleared ally pursues its autonomous target",
+		autonomous_pursuit_observed
+			and ally_one_ai.is_holding_position
+			and ally_one.global_position.distance_to(ally_one_hold_position) <= 0.1
+	)
+
+	var ally_one_distance_before_clear: float = ally_one.global_position.distance_to(
+		enemy_one.global_position
+	)
+	_check_clear_command_attempt(
+		"Clear Command succeeds while Hold Position is active",
+		command_controller,
+		ally_one,
+		true,
+		accepted_events,
+		rejected_events
+	)
+	_check(
+		"Clear Command also emits the general command type for Hold Position",
+		accepted_events.size() == 5
+			and accepted_events[4][0] == ally_one
+			and accepted_events[4][1] == TacticalCommandController.COMMAND_CLEAR_COMMAND
+			and accepted_events[4][2] == null
+	)
+	_check(
+		"Clearing Hold Position restores autonomous pursuit",
+		not ally_one_ai.is_holding_position
+			and ally_one_ai.is_pursuing
+			and ally_one_ai.select_target() == enemy_one
+	)
+	var cleared_hold_pursuit_observed: bool = false
+	for _frame in range(12):
+		await get_tree().physics_frame
+		if (
+			ally_one.global_position.distance_to(enemy_one.global_position)
+			< ally_one_distance_before_clear - 0.1
+		):
+			cleared_hold_pursuit_observed = true
+			break
+	_check(
+		"Ally resumes movement after clearing Hold Position",
+		cleared_hold_pursuit_observed
+	)
+
+	command_controller.queue_free()
+	await _cleanup_encounter_test(encounter, participants)
+
+
 func _run_tactical_input_controller_tests() -> void:
 	var ally_one: Combatant = _create_target_test_combatant(
 		&"tactical_input_ally_one",
@@ -2255,8 +2679,11 @@ func _run_tactical_input_controller_tests() -> void:
 	var command_feedback_label: Label = tactical_hud.get_node(
 		"HUDRoot/BottomPanel/ContentContainer/CommandRow/CommandFeedbackLabel"
 	) as Label
-	var clear_focus_button: Button = tactical_hud.get_node(
-		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearFocusButton"
+	var hold_position_button: Button = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/HoldPositionButton"
+	) as Button
+	var clear_command_button: Button = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearCommandButton"
 	) as Button
 	_check("TacticalInputController instantiates", is_instance_valid(input_controller))
 	_check("Valid tactical command controller can be assigned", input_controller_assigned)
@@ -2272,10 +2699,11 @@ func _run_tactical_input_controller_tests() -> void:
 			and input_controller.get_selected_enemy() == null
 	)
 	_check(
-		"HUD starts with placeholder labels and disabled Clear Focus",
+		"HUD starts with placeholder labels and disabled command buttons",
 		selected_ally_label.text == "Ally: None selected"
 			and selected_enemy_label.text == "Enemy: None selected"
-			and clear_focus_button.disabled
+			and hold_position_button.disabled
+			and clear_command_button.disabled
 	)
 
 	var command_rejections: Array = []
@@ -2323,7 +2751,8 @@ func _run_tactical_input_controller_tests() -> void:
 		input_controller.get_selected_ally() == ally_one
 			and ally_one_indicator.visible
 			and selected_ally_label.text == "Ally: Input Ally One"
-			and not clear_focus_button.disabled
+			and not hold_position_button.disabled
+			and not clear_command_button.disabled
 	)
 	_check(
 		"Selecting an enemy updates its label and reports accepted focus",
@@ -2343,7 +2772,8 @@ func _run_tactical_input_controller_tests() -> void:
 			and input_controller.get_selected_ally() == ally_two
 			and selected_ally_label.text == "Ally: Input Ally Two"
 			and selected_enemy_label.text == "Enemy: Input Enemy One"
-			and not clear_focus_button.disabled
+			and not hold_position_button.disabled
+			and not clear_command_button.disabled
 	)
 	_check(
 		"Selecting a different ally does not issue a focus command",
@@ -2360,8 +2790,16 @@ func _run_tactical_input_controller_tests() -> void:
 			== "Focus set: Input Ally Two -> Input Enemy Two."
 			and ally_two_ai.select_target() == enemy_two
 	)
+	hold_position_button.pressed.emit()
 	_check(
-		"Changing the focused enemy again updates the HUD and allied AI",
+		"Hold Position button applies command without changing selections",
+		ally_two_ai.is_holding_position
+			and input_controller.get_selected_ally() == ally_two
+			and input_controller.get_selected_enemy() == enemy_two
+			and command_feedback_label.text == "Hold Position set for Input Ally Two."
+	)
+	_check(
+		"Focus Target overwrites Hold Position and updates the HUD",
 		input_controller.select_enemy(enemy_one)
 			and input_controller.get_selected_enemy() == enemy_one
 			and enemy_one_indicator.visible
@@ -2370,18 +2808,26 @@ func _run_tactical_input_controller_tests() -> void:
 			and command_feedback_label.text
 			== "Focus set: Input Ally Two -> Input Enemy One."
 			and ally_two_ai.select_target() == enemy_one
+			and not ally_two_ai.is_holding_position
 	)
-	clear_focus_button.pressed.emit()
+	clear_command_button.pressed.emit()
 	_check(
-		"Clear Focus preserves both selections and displays acceptance",
+		"Clear Command preserves both selections and displays acceptance",
 		input_controller.get_selected_ally() == ally_two
 			and input_controller.get_selected_enemy() == enemy_one
 			and ally_two_ai.select_target() == enemy_two
 			and ally_two_indicator.visible
 			and enemy_one_indicator.visible
 			and not enemy_two_indicator.visible
-			and not clear_focus_button.disabled
-			and command_feedback_label.text == "Focus cleared for Input Ally Two."
+			and not clear_command_button.disabled
+			and command_feedback_label.text == "Command cleared for Input Ally Two."
+	)
+	_check(
+		"Legacy clear-focus API remains compatible",
+		input_controller.clear_selected_ally_focus()
+			and input_controller.get_selected_ally() == ally_two
+			and input_controller.get_selected_enemy() == enemy_one
+			and command_feedback_label.text == "Command cleared for Input Ally Two."
 	)
 	_check(
 		"Wrong-faction ally selection is rejected without changing selection",
@@ -2440,13 +2886,25 @@ func _run_tactical_input_controller_tests() -> void:
 			and command_feedback_label.text.contains("Focus rejected for Input Ally Two")
 			and command_feedback_label.text.contains("encounter inactive")
 	)
-	var rejected_clear: bool = input_controller.clear_selected_ally_focus()
+	var rejected_clear: bool = input_controller.clear_selected_ally_command()
 	_check(
-		"Rejected clear-focus command updates HUD feedback",
+		"Rejected clear-command request updates HUD feedback",
 		not rejected_clear
 			and command_rejections.size() == 2
+			and command_rejections[1][1]
+				== TacticalCommandController.COMMAND_CLEAR_COMMAND
 			and command_feedback_label.text
-			== "Clear focus rejected for Input Ally Two: encounter inactive."
+			== "Clear command rejected for Input Ally Two: encounter inactive."
+	)
+	hold_position_button.pressed.emit()
+	_check(
+		"Rejected Hold Position request reports feedback without changing selection",
+		command_rejections.size() == 3
+			and command_rejections[2][1]
+				== TacticalCommandController.COMMAND_HOLD_POSITION
+			and input_controller.get_selected_ally() == ally_two
+			and command_feedback_label.text
+				== "Hold Position rejected for Input Ally Two: encounter inactive."
 	)
 
 	enemy_one.receive_damage(enemy_one.current_health)
@@ -2470,7 +2928,8 @@ func _run_tactical_input_controller_tests() -> void:
 		input_controller.get_selected_ally() == null
 			and not ally_two_indicator.visible
 			and selected_ally_label.text == "Ally: None selected"
-			and clear_focus_button.disabled
+			and hold_position_button.disabled
+			and clear_command_button.disabled
 			and not input_controller.select_ally(ally_two)
 	)
 	_check(
@@ -2484,7 +2943,8 @@ func _run_tactical_input_controller_tests() -> void:
 		input_controller.get_selected_ally() == null
 			and not is_instance_valid(ally_one_indicator)
 			and selected_ally_label.text == "Ally: None selected"
-			and clear_focus_button.disabled
+			and hold_position_button.disabled
+			and clear_command_button.disabled
 	)
 	_check(
 		"Selection signals report changes and deselection",
@@ -2574,14 +3034,18 @@ func _run_combat_scene_integration_tests() -> void:
 	var hud_enemy_label: Label = tactical_hud.get_node(
 		"HUDRoot/BottomPanel/ContentContainer/SelectionRow/SelectedEnemyLabel"
 	) as Label
-	var hud_clear_focus_button: Button = tactical_hud.get_node(
-		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearFocusButton"
+	var hud_hold_position_button: Button = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/HoldPositionButton"
+	) as Button
+	var hud_clear_command_button: Button = tactical_hud.get_node(
+		"HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearCommandButton"
 	) as Button
 	_check(
 		"Scene HUD is ready with empty-selection placeholders before player selection",
 		hud_ally_label.text == "Ally: None selected"
 			and hud_enemy_label.text == "Enemy: None selected"
-			and hud_clear_focus_button.disabled
+			and hud_hold_position_button.disabled
+			and hud_clear_command_button.disabled
 	)
 	_check(
 		"TacticalInputController references the existing command controller",
@@ -2597,61 +3061,126 @@ func _run_combat_scene_integration_tests() -> void:
 			and tactical_commands.get_encounter() == encounter
 			and tactical_inputs.get_tactical_command_controller() == tactical_commands
 	)
-	_check(
-		"Scene hierarchy initially contains one ally and one enemy",
-		allies.get_child_count() == 1 and enemies.get_child_count() == 1
+	var expected_roster_spawned: bool = (
+		allies.get_child_count() == 2 and enemies.get_child_count() == 2
 	)
-	if allies.get_child_count() != 1 or enemies.get_child_count() != 1:
+	_check(
+		"Scene hierarchy initially contains two allies and two enemies",
+		expected_roster_spawned
+	)
+	if not expected_roster_spawned:
 		scene_instance.queue_free()
 		await get_tree().process_frame
 		return
 
-	var ally: Combatant = allies.get_child(0) as Combatant
-	var enemy: Combatant = enemies.get_child(0) as Combatant
-	var ally_ai: CombatAI = encounter.get_ai_for(ally)
-	var enemy_ai: CombatAI = encounter.get_ai_for(enemy)
+	var ally_one: Combatant = allies.get_child(0) as Combatant
+	var ally_two: Combatant = allies.get_child(1) as Combatant
+	var enemy_one: Combatant = enemies.get_child(0) as Combatant
+	var enemy_two: Combatant = enemies.get_child(1) as Combatant
+	var scene_combatants: Array[Combatant] = [
+		ally_one,
+		ally_two,
+		enemy_one,
+		enemy_two
+	]
+	var registered_ais: Array[CombatAI] = [
+		encounter.get_ai_for(ally_one),
+		encounter.get_ai_for(ally_two),
+		encounter.get_ai_for(enemy_one),
+		encounter.get_ai_for(enemy_two)
+	]
+	var all_participants_valid: bool = true
+	for combatant in scene_combatants:
+		all_participants_valid = all_participants_valid and is_instance_valid(combatant)
+	for combatant_ai in registered_ais:
+		all_participants_valid = (
+			all_participants_valid and is_instance_valid(combatant_ai)
+		)
 	if (
-		not is_instance_valid(ally)
-		or not is_instance_valid(enemy)
-		or not is_instance_valid(ally_ai)
-		or not is_instance_valid(enemy_ai)
+		not all_participants_valid
 	):
-		_check("Scene participants are registered with the scene encounter", false)
+		_check("All four scene participants are registered", false)
 		scene_instance.queue_free()
 		await get_tree().process_frame
 		return
 
-	var ally_hitbox: Area2D = ally.get_node_or_null("TacticalInputHitbox") as Area2D
-	var enemy_hitbox: Area2D = enemy.get_node_or_null("TacticalInputHitbox") as Area2D
+	_check(
+		"All four Combatants have correct factions and unique display names",
+		ally_one.faction == Combatant.Faction.ALLY
+			and ally_two.faction == Combatant.Faction.ALLY
+			and enemy_one.faction == Combatant.Faction.ENEMY
+			and enemy_two.faction == Combatant.Faction.ENEMY
+			and ally_one.display_name == "Demo Ally 1"
+			and ally_two.display_name == "Demo Ally 2"
+			and enemy_one.display_name == "Demo Enemy 1"
+			and enemy_two.display_name == "Demo Enemy 2"
+	)
+	var positions_are_distinct: bool = true
+	for first_index in range(scene_combatants.size()):
+		for second_index in range(first_index + 1, scene_combatants.size()):
+			if (
+				scene_combatants[first_index].global_position
+				== scene_combatants[second_index].global_position
+			):
+				positions_are_distinct = false
+	_check("All four Combatants spawn at distinct positions", positions_are_distinct)
+
+	var character_states: Array = [
+		ally_one._character_state,
+		ally_two._character_state,
+		enemy_one._character_state,
+		enemy_two._character_state
+	]
+	var character_states_are_independent: bool = true
+	for first_index in range(character_states.size()):
+		if not is_instance_valid(character_states[first_index]):
+			character_states_are_independent = false
+		for second_index in range(first_index + 1, character_states.size()):
+			if character_states[first_index] == character_states[second_index]:
+				character_states_are_independent = false
+	_check(
+		"Every Combatant has its own CharacterState instance",
+		character_states_are_independent
+	)
+
+	var input_hitboxes_registered: bool = true
+	var ally_one_hitbox: Area2D
+	for combatant in scene_combatants:
+		var hitbox: Area2D = combatant.get_node_or_null(
+			"TacticalInputHitbox"
+		) as Area2D
+		if (
+			not is_instance_valid(hitbox)
+			or not hitbox.input_event.is_connected(
+				Callable(tactical_inputs, "_on_hitbox_input_event").bind(combatant)
+			)
+		):
+			input_hitboxes_registered = false
+		if combatant == ally_one:
+			ally_one_hitbox = hitbox
+	_check(
+		"Scene controller registers input hitboxes for all four Combatants",
+		input_hitboxes_registered
+	)
+
 	var ally_movement_shape: CircleShape2D = (
-		ally.get_node("CollisionShape2D").shape as CircleShape2D
+		ally_one.get_node("CollisionShape2D").shape as CircleShape2D
 	)
 	var ally_input_shape: CircleShape2D = (
-		ally_hitbox.get_node("CollisionShape2D").shape as CircleShape2D
-		if is_instance_valid(ally_hitbox)
+		ally_one_hitbox.get_node("CollisionShape2D").shape as CircleShape2D
+		if is_instance_valid(ally_one_hitbox)
 		else null
-	)
-	_check(
-		"Scene controller registers input hitboxes for spawned Combatants",
-		is_instance_valid(ally_hitbox)
-			and is_instance_valid(enemy_hitbox)
-			and ally_hitbox.input_event.is_connected(
-				Callable(tactical_inputs, "_on_hitbox_input_event").bind(ally)
-			)
-			and enemy_hitbox.input_event.is_connected(
-				Callable(tactical_inputs, "_on_hitbox_input_event").bind(enemy)
-			)
 	)
 	_check(
 		"Input hitbox is larger and isolated from movement collisions",
 		is_instance_valid(ally_input_shape)
 			and is_instance_valid(ally_movement_shape)
 			and ally_input_shape.radius > ally_movement_shape.radius
-			and ally_hitbox.input_pickable
-			and ally_hitbox.collision_layer != 0
-			and ally_hitbox.collision_mask == 0
-			and not ally_hitbox.monitoring
-			and not ally.input_pickable
+			and ally_one_hitbox.input_pickable
+			and ally_one_hitbox.collision_layer != 0
+			and ally_one_hitbox.collision_mask == 0
+			and not ally_one_hitbox.monitoring
+			and not ally_one.input_pickable
 	)
 	_check(
 		"Object picking is enabled and synthesized touch/mouse events are disabled",
@@ -2669,10 +3198,14 @@ func _run_combat_scene_integration_tests() -> void:
 	_check(
 		"Autonomous combat starts without tactical commands",
 		encounter.state == CombatEncounter.EncounterState.ACTIVE
-			and ally_ai.is_pursuing
-			and enemy_ai.is_pursuing
-			and ally_ai.select_target() == enemy
-			and enemy_ai.select_target() == ally
+			and registered_ais[0].is_pursuing
+			and registered_ais[1].is_pursuing
+			and registered_ais[2].is_pursuing
+			and registered_ais[3].is_pursuing
+			and registered_ais[0].select_target() == enemy_one
+			and registered_ais[1].select_target() == enemy_two
+			and registered_ais[2].select_target() == ally_one
+			and registered_ais[3].select_target() == ally_two
 	)
 
 	var nearer_enemy: Combatant = CombatantScene.instantiate() as Combatant
@@ -2685,7 +3218,7 @@ func _run_combat_scene_integration_tests() -> void:
 	nearer_enemy.combatant_id = &"milestone_2103_test_enemy"
 	nearer_enemy.display_name = "Scene Integration Nearby Enemy"
 	nearer_enemy.faction = Combatant.Faction.ENEMY
-	nearer_enemy.position = ally.position + Vector2(0.0, 80.0)
+	nearer_enemy.position = ally_one.position + Vector2(0.0, 80.0)
 	nearer_enemy.attack_damage = 0
 	nearer_enemy.set_character_state(
 		_create_character_state(
@@ -2698,8 +3231,8 @@ func _run_combat_scene_integration_tests() -> void:
 	_check(
 		"Active scene AI acquires a newly registered nearer enemy",
 		is_instance_valid(nearer_enemy_ai)
-			and ally_ai.is_pursuing
-			and ally_ai.select_target() == nearer_enemy
+			and registered_ais[0].is_pursuing
+			and registered_ais[0].select_target() == nearer_enemy
 	)
 	_check(
 		"Scene input controller registers additional Combatant hitboxes",
@@ -2708,24 +3241,24 @@ func _run_combat_scene_integration_tests() -> void:
 
 	_check(
 		"Scene-level ally selection succeeds",
-		tactical_inputs.select_ally(ally)
-			and tactical_inputs.get_selected_ally() == ally
+		tactical_inputs.select_ally(ally_one)
+			and tactical_inputs.get_selected_ally() == ally_one
 	)
 	_check(
 		"Scene-level focus command reaches the allied AI",
-		tactical_inputs.select_enemy(enemy)
-			and encounter.get_ai_for(ally) == ally_ai
-			and ally_ai.select_target() == enemy
+		tactical_inputs.select_enemy(enemy_one)
+			and encounter.get_ai_for(ally_one) == registered_ais[0]
+			and registered_ais[0].select_target() == enemy_one
 	)
 	_check(
 		"Scene-level enemy selection updates the allied AI focus",
 		tactical_inputs.select_enemy(nearer_enemy)
-			and ally_ai.select_target() == nearer_enemy
+			and registered_ais[0].select_target() == nearer_enemy
 	)
 	_check(
-		"Scene-level clear-focus restores autonomous target selection",
-		tactical_inputs.clear_selected_ally_focus()
-			and ally_ai.select_target() == nearer_enemy
+		"Scene-level clear command restores autonomous target selection",
+		tactical_inputs.clear_selected_ally_command()
+			and registered_ais[0].select_target() == nearer_enemy
 	)
 
 	scene_instance.queue_free()
@@ -3274,6 +3807,52 @@ func _check_clear_focus_command_attempt(
 	var accepted_before: int = accepted_events.size()
 	var rejected_before: int = rejected_events.size()
 	var result: bool = command_controller.issue_clear_focus_command(ally)
+	_check_tactical_command_result(
+		test_name,
+		result,
+		expected_result,
+		accepted_before,
+		rejected_before,
+		accepted_events,
+		rejected_events
+	)
+	return result
+
+
+func _check_hold_command_attempt(
+	test_name: String,
+	command_controller: TacticalCommandController,
+	ally: Variant,
+	expected_result: bool,
+	accepted_events: Array,
+	rejected_events: Array
+) -> bool:
+	var accepted_before: int = accepted_events.size()
+	var rejected_before: int = rejected_events.size()
+	var result: bool = command_controller.issue_hold_position_command(ally)
+	_check_tactical_command_result(
+		test_name,
+		result,
+		expected_result,
+		accepted_before,
+		rejected_before,
+		accepted_events,
+		rejected_events
+	)
+	return result
+
+
+func _check_clear_command_attempt(
+	test_name: String,
+	command_controller: TacticalCommandController,
+	ally: Variant,
+	expected_result: bool,
+	accepted_events: Array,
+	rejected_events: Array
+) -> bool:
+	var accepted_before: int = accepted_events.size()
+	var rejected_before: int = rejected_events.size()
+	var result: bool = command_controller.issue_clear_command(ally)
 	_check_tactical_command_result(
 		test_name,
 		result,

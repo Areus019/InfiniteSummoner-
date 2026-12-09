@@ -63,12 +63,18 @@ theme_override_constants/separation = 12
 [node name="CommandFeedbackLabel" type="Label" parent="HUDRoot/BottomPanel/ContentContainer/CommandRow"]
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Choose an ally and enemy to issue focus."
+text = "Select an ally to issue a command."
 autowrap_mode = 3
 vertical_alignment = 1
 
-[node name="ClearFocusButton" type="Button" parent="HUDRoot/BottomPanel/ContentContainer/CommandRow"]
-custom_minimum_size = Vector2(172, 64)
+[node name="HoldPositionButton" type="Button" parent="HUDRoot/BottomPanel/ContentContainer/CommandRow"]
+custom_minimum_size = Vector2(120, 64)
 layout_mode = 2
-text = "Clear Focus"
+text = "Hold Position"
+disabled = true
+
+[node name="ClearCommandButton" type="Button" parent="HUDRoot/BottomPanel/ContentContainer/CommandRow"]
+custom_minimum_size = Vector2(120, 64)
+layout_mode = 2
+text = "Clear Command"
 disabled = true

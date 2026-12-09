@@ -9,6 +9,7 @@ const DESTINATION_UPDATE_THRESHOLD: float = 0.5
 var _controller: Combatant
 var _combatants: Array = []
 var _pursuit_active: bool = false
+var _hold_position_active: bool = false
 var _pursuit_elapsed: float = 0.0
 var _attack_cooldown_remaining: float = 0.0
 var _current_target: Combatant
@@ -22,6 +23,10 @@ var is_pursuing: bool:
 	get:
 		return _pursuit_active
 
+var is_holding_position: bool:
+	get:
+		return _hold_position_active
+
 
 func _init() -> void:
 	set_physics_process(false)
@@ -34,6 +39,7 @@ func set_controller(combatant: Combatant) -> void:
 	if _pursuit_active:
 		_stop_controller_movement()
 	_clear_focused_target_state()
+	_hold_position_active = false
 	_controller = combatant
 	if _pursuit_active:
 		if is_instance_valid(_controller) and _controller.is_alive():
@@ -63,6 +69,7 @@ func set_focused_target(target: Variant) -> bool:
 	var combatant_target: Combatant = target as Combatant
 	if not _is_valid_focused_target(combatant_target):
 		return false
+	_hold_position_active = false
 	if (
 		_has_focused_target
 		and is_instance_valid(_focused_target)
@@ -77,13 +84,30 @@ func set_focused_target(target: Variant) -> bool:
 	return true
 
 
-func clear_focused_target() -> void:
-	if not _has_focused_target:
+func hold_position() -> bool:
+	if not is_instance_valid(_controller) or not _controller.is_alive():
+		return false
+
+	_hold_position_active = true
+	_clear_focused_target_state()
+	_stop_controller_movement(true)
+	if _pursuit_active:
+		_update_pursuit()
+	return true
+
+
+func clear_tactical_command() -> void:
+	if not _has_focused_target and not _hold_position_active:
 		return
 
+	_hold_position_active = false
 	_clear_focused_target_state()
 	if _pursuit_active:
 		_update_pursuit()
+
+
+func clear_focused_target() -> void:
+	clear_tactical_command()
 
 
 func select_target() -> Combatant:
@@ -190,6 +214,10 @@ func _update_pursuit() -> void:
 					_last_commanded_destination = Vector2.ZERO
 					_has_commanded_destination = false
 					_has_issued_movement = false
+		return
+
+	if _hold_position_active:
+		_stop_controller_movement(_controller.velocity != Vector2.ZERO)
 		return
 
 	var target_changed: bool = (

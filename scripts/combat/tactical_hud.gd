@@ -13,8 +13,11 @@ const ENEMY_PLACEHOLDER: String = "Enemy: None selected"
 @onready var _command_feedback_label: Label = (
 	$HUDRoot/BottomPanel/ContentContainer/CommandRow/CommandFeedbackLabel
 )
-@onready var _clear_focus_button: Button = (
-	$HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearFocusButton
+@onready var _hold_position_button: Button = (
+	$HUDRoot/BottomPanel/ContentContainer/CommandRow/HoldPositionButton
+)
+@onready var _clear_command_button: Button = (
+	$HUDRoot/BottomPanel/ContentContainer/CommandRow/ClearCommandButton
 )
 
 var _tactical_input_controller: TacticalInputController
@@ -24,8 +27,10 @@ var _tactical_command_controller: TacticalCommandController
 func _ready() -> void:
 	_selected_ally_label.text = ALLY_PLACEHOLDER
 	_selected_enemy_label.text = ENEMY_PLACEHOLDER
-	_clear_focus_button.disabled = true
-	_clear_focus_button.pressed.connect(_on_clear_focus_pressed)
+	_hold_position_button.disabled = true
+	_clear_command_button.disabled = true
+	_hold_position_button.pressed.connect(_on_hold_position_pressed)
+	_clear_command_button.pressed.connect(_on_clear_command_pressed)
 	_refresh_selection_display()
 
 
@@ -154,20 +159,30 @@ func _refresh_selection_display() -> void:
 		is_instance_valid(ally)
 		and ally.is_alive()
 	)
-	_clear_focus_button.disabled = not has_living_ally
+	_hold_position_button.disabled = not has_living_ally
+	_clear_command_button.disabled = not has_living_ally
 
 
 func _on_selection_changed(_combatant: Combatant) -> void:
 	_refresh_selection_display()
 
 
-func _on_clear_focus_pressed() -> void:
+func _on_hold_position_pressed() -> void:
 	if not is_instance_valid(_tactical_input_controller):
-		_set_command_feedback("Clear focus is unavailable.")
-		_clear_focus_button.disabled = true
+		_set_command_feedback("Hold Position is unavailable.")
+		_hold_position_button.disabled = true
 		return
 
-	_tactical_input_controller.clear_selected_ally_focus()
+	_tactical_input_controller.hold_selected_ally_position()
+
+
+func _on_clear_command_pressed() -> void:
+	if not is_instance_valid(_tactical_input_controller):
+		_set_command_feedback("Clear Command is unavailable.")
+		_clear_command_button.disabled = true
+		return
+
+	_tactical_input_controller.clear_selected_ally_command()
 
 
 func _on_command_accepted(
@@ -181,9 +196,17 @@ func _on_command_accepted(
 				"Focus set: %s -> %s."
 				% [_get_combatant_name(combatant), _get_combatant_name(target)]
 			)
+		TacticalCommandController.COMMAND_HOLD_POSITION:
+			_set_command_feedback(
+				"Hold Position set for %s." % _get_combatant_name(combatant)
+			)
+		TacticalCommandController.COMMAND_CLEAR_COMMAND:
+			_set_command_feedback(
+				"Command cleared for %s." % _get_combatant_name(combatant)
+			)
 		TacticalCommandController.COMMAND_CLEAR_FOCUS:
 			_set_command_feedback(
-				"Focus cleared for %s." % _get_combatant_name(combatant)
+				"Command cleared for %s." % _get_combatant_name(combatant)
 			)
 
 
@@ -195,8 +218,13 @@ func _on_command_rejected(
 	var command_name: String = "Command"
 	if command_type == TacticalCommandController.COMMAND_FOCUS_TARGET:
 		command_name = "Focus"
-	elif command_type == TacticalCommandController.COMMAND_CLEAR_FOCUS:
-		command_name = "Clear focus"
+	elif command_type == TacticalCommandController.COMMAND_HOLD_POSITION:
+		command_name = "Hold Position"
+	elif (
+		command_type == TacticalCommandController.COMMAND_CLEAR_COMMAND
+		or command_type == TacticalCommandController.COMMAND_CLEAR_FOCUS
+	):
+		command_name = "Clear command"
 
 	var message: String = "%s rejected" % command_name
 	if is_instance_valid(combatant):

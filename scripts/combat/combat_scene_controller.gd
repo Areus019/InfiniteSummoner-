@@ -7,8 +7,10 @@ const FoundationDefinition: CharacterDefinitionResource = preload(
 	"res://data/characters/foundation_example.tres"
 )
 
-const ALLY_ID: StringName = &"milestone_28_ally"
-const ENEMY_ID: StringName = &"milestone_28_enemy"
+const ALLY_ONE_ID: StringName = &"milestone_28_ally_one"
+const ALLY_TWO_ID: StringName = &"milestone_28_ally_two"
+const ENEMY_ONE_ID: StringName = &"milestone_28_enemy_one"
+const ENEMY_TWO_ID: StringName = &"milestone_28_enemy_two"
 
 var _encounter: CombatEncounter
 var _tactical_command_controller: TacticalCommandController
@@ -76,54 +78,72 @@ func get_tactical_input_controller() -> TacticalInputController:
 
 
 func _start_demo_encounter() -> void:
-	var ally: Combatant = _create_combatant(
-		ALLY_ID,
-		"Demo Ally",
+	var ally_one: Combatant = _create_combatant(
+		ALLY_ONE_ID,
+		"Demo Ally 1",
 		Combatant.Faction.ALLY,
 		_allies,
-		Vector2(320.0, 360.0),
+		Vector2(320.0, 280.0),
 		160.0,
 		48.0,
 		60
 	)
-	if ally == null:
-		_cleanup_failed_initialization()
-		return
-
-	var enemy: Combatant = _create_combatant(
-		ENEMY_ID,
-		"Demo Enemy",
+	var ally_two: Combatant = _create_combatant(
+		ALLY_TWO_ID,
+		"Demo Ally 2",
+		Combatant.Faction.ALLY,
+		_allies,
+		Vector2(320.0, 440.0),
+		160.0,
+		48.0,
+		60
+	)
+	var enemy_one: Combatant = _create_combatant(
+		ENEMY_ONE_ID,
+		"Demo Enemy 1",
 		Combatant.Faction.ENEMY,
 		_enemies,
-		Vector2(960.0, 360.0),
+		Vector2(960.0, 280.0),
 		160.0,
 		48.0,
 		20
 	)
-	if enemy == null:
+	var enemy_two: Combatant = _create_combatant(
+		ENEMY_TWO_ID,
+		"Demo Enemy 2",
+		Combatant.Faction.ENEMY,
+		_enemies,
+		Vector2(960.0, 440.0),
+		160.0,
+		48.0,
+		20
+	)
+	if ally_one == null or ally_two == null or enemy_one == null or enemy_two == null:
 		_cleanup_failed_initialization()
 		return
 
-	var ally_ai: CombatAI = _encounter.register_combatant(ally)
-	if not is_instance_valid(ally_ai) or _encounter.get_ai_for(ally) != ally_ai:
-		push_error("Combat scene failed to register the ally.")
-		_cleanup_failed_initialization()
-		return
-	print("Registered %s in %s." % [ally.display_name, _allies.name])
-
-	var enemy_ai: CombatAI = _encounter.register_combatant(enemy)
-	if not is_instance_valid(enemy_ai) or _encounter.get_ai_for(enemy) != enemy_ai:
-		push_error("Combat scene failed to register the enemy.")
-		_cleanup_failed_initialization()
-		return
-	print("Registered %s in %s." % [enemy.display_name, _enemies.name])
+	for combatant in _spawned_combatants:
+		var combatant_ai: CombatAI = _encounter.register_combatant(combatant)
+		if (
+			not is_instance_valid(combatant_ai)
+			or _encounter.get_ai_for(combatant) != combatant_ai
+		):
+			push_error("Combat scene failed to register %s." % combatant.display_name)
+			_cleanup_failed_initialization()
+			return
+		var faction_container: Node2D = (
+			_allies
+			if combatant.faction == Combatant.Faction.ALLY
+			else _enemies
+		)
+		print("Registered %s in %s." % [combatant.display_name, faction_container.name])
 
 	if not _encounter.start_encounter():
 		push_error("Combat scene could not start the encounter.")
 		_cleanup_failed_initialization()
 		return
 
-	print("Combat encounter started with one ally and one enemy.")
+	print("Combat encounter started with two allies and two enemies.")
 
 
 func _create_combatant(
