@@ -1,51 +1,23 @@
-Infinite Summoner — Copilot Instructions
+# Infinite Summoner — Copilot Instructions
 
-You are assisting with Infinite Summoner, a mobile autonomous squad RPG prototype.
+Follow [AGENTS.md](../AGENTS.md) as the shared instruction source for all coding agents in this repository.
 
-Technology
+## Technology & Conventions
 
-- Godot 4.x
-- GDScript
-- Android as the initial target platform
-- 2D gameplay with a future transition to 2.5D presentation
+- Godot 4.x (`4.7`, GL Compatibility), typed GDScript, Android target, Windows development environment.
+- Separate data (`data/` `Resource` classes) from runtime logic (`scripts/`, `scenes/`).
+- Avoid unnecessary plugins/dependencies; optimize for low-end Android; use simple placeholder graphics.
 
-Development Rules
+## Current Codebase Context
 
-1. Use Godot 4 syntax exclusively.
-2. Use typed GDScript whenever practical.
-3. Keep scripts modular and reusable.
-4. Separate game data from gameplay logic.
-5. Prefer reusable scenes and resources.
-6. Avoid unnecessary plugins and dependencies.
-7. Optimize for low-end Android devices.
-8. Use simple placeholder graphics during development.
-9. Avoid overly complicated architectures.
-10. Explain where every generated file belongs.
+- **Autoloads:** `WorldClock` -> `CharacterRoster` -> `CharacterActivityScheduler`.
+- **Implemented:** Character state/progression (`CharacterState`), `WorldClock`, `CharacterRoster`, `CharacterActivityState`, `CharacterActivityScheduler` (roster sync + clock observation only), and a 2v2 autonomous combat demo (`scenes/combat/combat_encounter_scene.tscn`) with `focus_target`, `hold_position`, and `clear_command` / `clear_focus`.
+- **Incomplete / Planned:** `CharacterActivityScheduler` duration decrements & chronological event ordering, `SkillDefinition` runtime execution, `CharacterState` stat integration into `Combatant`, `CharacterRoster` integration in `CombatSceneController`, and local save/load.
 
-Game Design
+## Workflow & Verification Rules
 
-Combat is real-time and autonomous. Characters independently select targets, move, and attack.
-
-The player can issue four commands:
-
-- Attack
-- Defend
-- Retreat
-- Regroup
-
-Characters can permanently die. Death must be handled carefully by the save system.
-
-Current Scope
-
-Build only the first playable combat vertical slice.
-
-Do not implement gacha, base management, crafting, research, multiplayer, or monetization unless explicitly requested.
-
-AI Development Rules
-
-- Work incrementally.
-- Never overwrite unrelated project files.
-- Explain changes before making major architectural modifications.
-- Identify dependencies between scripts and scenes.
-- Do not claim code has been tested unless it has actually been executed in Godot.
-- Prioritize working, maintainable code over unnecessary complexity.
+- Work incrementally; explain major architectural changes before making them.
+- Identify script, scene, and Autoload dependencies before editing.
+- Never overwrite unrelated files or `project.godot` settings outside task scope.
+- Do not implement gacha, base management, crafting, research, multiplayer, or monetization unless explicitly requested.
+- Do not claim code has been tested unless it has actually been executed in Godot (see [docs/development-workflow.md](../docs/development-workflow.md) for test scenes).
